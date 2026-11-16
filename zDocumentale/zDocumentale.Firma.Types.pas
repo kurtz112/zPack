@@ -21,6 +21,9 @@ uses
 type
   EzFirmaErrore = class(Exception);
   EzFirmaNonSupportato = class(EzFirmaErrore);
+  // Mantis #341 - 2026-11-12: la pratica non e' piu' inviabile perche' il termine
+  // per firmarla (inizio dell'incarico) e' passato
+  EzFirmaScaduta = class(EzFirmaErrore);
 
   TzFirmaFunzionalita = (ffFirma, ffScaricaCertificato);
   TzFirmaFunzionalitaSet = set of TzFirmaFunzionalita;
@@ -33,6 +36,11 @@ const
   FIRMA_STATO_FIRMATA   = 'F';   // completata
   FIRMA_STATO_RESPINTA  = 'R';
   FIRMA_STATO_SCADUTA   = 'S';
+
+  // Mantis #341 - 2026-11-12: scadenza della busta usata quando il fornitore non ne
+  // configura una (28 giorni, il valore storico di eSignAnyWhere)
+  FIRMA_SCADENZA_PREDEFINITA_SECONDI = 2419200;
+  SECONDI_PER_GIORNO = 86400;
 
 type
   // usata solo dai provider a certificato remoto (es. SignHub);
@@ -65,6 +73,9 @@ type
     FullFileName: string;           // path della versione di partenza, risolto dal ponte
     Credenziale: TzFirmaCredenziale;         // vuota se il provider non la usa
     Firmatari: TArray<TzFirmaFirmatario>;    // vuoto se il provider non li usa
+    // Mantis #341 - 2026-11-12: secondi di validita' della busta dall'invio;
+    // 0 = vale la scadenza configurata nei parametri del fornitore
+    ScadenzaSecondi: Int64;
     procedure Clear;
   end;
 
@@ -122,7 +133,39 @@ type
     function Parametro(const Chiave: string; const Default: string = ''): string;
   end;
 
+// Mantis #341 - 2026-11-12: secondi di validita' da dare alla busta.
+// HaLimite = False: nessun termine legato al documento, vale Massimo.
+// HaLimite = True: vale il minore fra i secondi che restano e Massimo (se Massimo
+// e' positivo). Il risultato e' 0 solo se il termine e' gia' passato: la pratica non
+// e' piu' inviabile.
+function FirmaCalcolaScadenzaSecondi(const HaLimite: Boolean; const SecondiResidui, Massimo: Int64): Int64;
+
+// Mantis #341 - 2026-11-12: i promemoria del fornitore (BEFORE_EXPIRATION_IN_DAYS giorni
+// prima della scadenza) pretendono una busta piu' lunga: con una scadenza piu' breve
+// Namirial rifiuta l'invio con ERR0176, quindi vanno spenti.
+function FirmaPromemoriaAmmessi(const ScadenzaSecondi: Int64; const GiorniPrimaDellaScadenza: Integer): Boolean;
+
 implementation
+
+function FirmaCalcolaScadenzaSecondi(const HaLimite: Boolean; const SecondiResidui, Massimo: Int64): Int64;
+begin
+  if not HaLimite then
+    result := Massimo
+  else
+    if SecondiResidui <= 0 then
+      result := 0
+    else
+      if (Massimo > 0) and (Massimo < SecondiResidui) then
+        result := Massimo
+      else
+        result := SecondiResidui;
+end;
+
+function FirmaPromemoriaAmmessi(const ScadenzaSecondi: Int64; const GiorniPrimaDellaScadenza: Integer): Boolean;
+begin
+  // 0 = scadenza del fornitore, che e' sempre lunga a sufficienza
+  result := (ScadenzaSecondi <= 0) or (ScadenzaSecondi >= (Int64(GiorniPrimaDellaScadenza) + 1) * SECONDI_PER_GIORNO);
+end;
 
 { TzFirmaCredenziale }
 

@@ -51,6 +51,12 @@ type
     // dell'oggetto chartNome
     procedure CaricaGrafici;
 
+    // Metadati del PDF esportato. Titolo (metadati e barra del lettore, criterio
+    // 10.2.4.2 di EN 301549): descrizione del modello se compilata, altrimenti il
+    // nome del file del modello. Autore, Creator e Producer da TzPdfMetadati:
+    // l'ente e l'applicazione, mai l'operatore che stampa
+    procedure ImpostaMetadatiPdf(const FileName: string);
+
     // handler agganciato a frxReport.OnProgress durante Preview/Print
     procedure DoProgress(Sender: TfrxReport; ProgressType: TfrxProgressType; Progress: Integer);
 
@@ -88,7 +94,28 @@ type
 
     /// Esporta il report in PDF. FileName può essere vuoto (usa ShowDialog).
     /// Restituisce True se l'export è andato a buon fine.
+    // Il PDF esce sempre accessibile: con FileName da EsportaPdfAccessibile, senza da
+    // EsportaPdfAccessibileConDialogo (impostazioni di FastReport se ShowDialog, poi
+    // scelta del file). False anche quando l'operatore annulla
     function ExportPdf(const FileName: string = ''): Boolean;
+
+    // PDF accessibile (PDF/UA-1) dal rapporto gia' preparato: esportazione in memoria,
+    // correzione con Pdf.Accessibile (ruoli dagli oggetti del rapporto e dal TagStr
+    // pdf:...), una sola scrittura del file. Le impostazioni dell'esportatore che la
+    // correzione richiede (PDF/A-1a, caratteri incorporati, nessuna finestra) valgono
+    // solo per questa chiamata e poi tornano com'erano. Se la correzione non riesce
+    // il file e' il PDF d'origine e l'errore va nel registro: la generazione non si ferma.
+    // La usano il motore, il ciclo massivo e l'anteprima (allegato delle azioni documentali).
+    class function EsportaPdfAccessibile(Report: TfrxReport; PDFExport: TfrxPDFExport; const FileName: string): Boolean; static;
+
+    // Esportazione interattiva accessibile, al posto di Report.Export con ShowDialog: il
+    // dialogo delle impostazioni di FastReport (pagine, apertura dopo l'esportazione),
+    // se MostraImpostazioni, poi la scelta del file e EsportaPdfAccessibile. Senza
+    // questa strada FastReport scriverebbe da se' il file, che non passerebbe dal
+    // correttore. PaginaCorrente serve alla scelta "pagina corrente" del dialogo.
+    // False se l'operatore annulla o se il PDF e' vuoto.
+    class function EsportaPdfAccessibileConDialogo(Report: TfrxReport; PDFExport: TfrxPDFExport;
+      PaginaCorrente: Integer; MostraImpostazioni: Boolean = True): Boolean; static;
 
     // ------------------------------------------------------------------
     // Designer
@@ -135,10 +162,15 @@ type
 implementation
 
 uses
+  Winapi.Windows,
+  Winapi.ShellAPI,
+  System.UITypes,
   System.DateUtils,
   Vcl.Imaging.pngimage,
   zz.PercorsiLunghi, // Mantis #131 - 2026-09-16: backup oltre i 260 caratteri di MAX_PATH
   frxExportPDFHelpers,
+  Pdf.Accessibile,
+  Pdf.Accessibile.FastReport,
   zOffice.Grafici,
   zBaseLib,
   SmartInspect.Vcl.SiAuto,
@@ -222,7 +254,29 @@ begin
 
   FReport.LoadFromFile(FileName);
   CaricaGrafici;
+  ImpostaMetadatiPdf(FileName);
   result := True;
+end;
+
+procedure TzFastReportEngine.ImpostaMetadatiPdf(const FileName: string);
+var
+  Titolo: string;
+begin
+  // Il componente di esportazione e' unico per tutti i modelli: il titolo si
+  // reimposta a ogni caricamento, altrimenti resterebbe quello del modello precedente.
+  // Description e' a piu' righe: nel titolo diventano una riga sola.
+  Titolo := FReport.ReportOptions.Description.Text.Replace(sLineBreak, ' ').Trim;
+
+  if Titolo.IsEmpty then
+    Titolo := TPath.GetFileNameWithoutExtension(FileName);
+
+  FPDFExport.Title := Titolo;
+
+  // Prima l'autore era il nome dell'operatore e il produttore 'Gesty' (dal DFM
+  // condiviso) anche nei PDF di WT
+  FPDFExport.Author := TzPdfMetadati.Autore;
+  FPDFExport.Creator := TzPdfMetadati.Applicazione;
+  FPDFExport.Producer := TzPdfMetadati.Applicazione;
 end;
 
 type
@@ -375,12 +429,154 @@ function TzFastReportEngine.ExportPdf(const FileName: string): Boolean;
 begin
   result := False;
 
-  FPDFExport.FileName := FileName;
-  FPDFExport.Author := FCurrentUserDisplayName;
-  FPDFExport.Creator := FCurrentUserDisplayName;
+  // autore e produttore li ha gia' impostati ImpostaMetadatiPdf al caricamento:
+  // qui c'era il nome dell'operatore
+  if not PrepareReport then
+    exit;
 
-  if PrepareReport then
-    result := FReport.Export(FPDFExport);
+  if FileName.IsEmpty then
+    // senza anteprima la "pagina corrente" e' la prima, come in TfrxPreviewPages.Export
+    result := EsportaPdfAccessibileConDialogo(FReport, FPDFExport, 1, FPDFExport.ShowDialog)
+  else
+    result := EsportaPdfAccessibile(FReport, FPDFExport, FileName);
+end;
+
+class function TzFastReportEngine.EsportaPdfAccessibileConDialogo(Report: TfrxReport; PDFExport: TfrxPDFExport;
+  PaginaCorrente: Integer; MostraImpostazioni: Boolean): Boolean;
+var
+  SalvaPageNumbers: string;
+  SalvaCurPage: Boolean;
+  SalvaFileName: string;
+  SalvaOpenAfterExport: Boolean;
+  Dialogo: TSaveDialog;
+  NomeFile: string;
+  ApriDopo: Boolean;
+begin
+  Assert(assigned(Report));
+  Assert(assigned(PDFExport));
+  result := False;
+
+  SalvaPageNumbers := PDFExport.PageNumbers;
+  SalvaCurPage := PDFExport.CurPage;
+  SalvaFileName := PDFExport.FileName;
+  SalvaOpenAfterExport := PDFExport.OpenAfterExport;
+  try
+    // come TfrxPreviewPages.Export prima del dialogo: il dialogo propone il nome
+    // del file dal modello del rapporto
+    PDFExport.Report := Report;
+    if MostraImpostazioni then
+      if PDFExport.ShowModal <> mrOk then
+        exit;
+
+    // la scelta "pagina corrente" diventa un elenco di pagine prima dell'esportazione:
+    // il ponte FastReport la riconosce e non usa le zone, che seguono tutte le pagine
+    if PDFExport.CurPage then
+    begin
+      PDFExport.PageNumbers := IntToStr(PaginaCorrente);
+      PDFExport.CurPage := False;
+    end;
+    ApriDopo := PDFExport.OpenAfterExport;
+
+    NomeFile := PDFExport.FileName;
+    if NomeFile.IsEmpty and (Report.FileName <> '') then
+      NomeFile := ChangeFileExt(ExtractFileName(Report.FileName), '.pdf');
+
+    Dialogo := TSaveDialog.Create(nil);
+    try
+      Dialogo.Filter := 'Documento PDF (*.pdf)|*.pdf';
+      Dialogo.DefaultExt := 'pdf';
+      Dialogo.Options := Dialogo.Options + [ofNoChangeDir, ofPathMustExist];
+      if PDFExport.OverwritePrompt then
+        Dialogo.Options := Dialogo.Options + [ofOverwritePrompt];
+      // nome senza percorso: con un percorso il dialogo ignorerebbe InitialDir
+      if ExtractFilePath(NomeFile) <> '' then
+        Dialogo.InitialDir := ExtractFilePath(NomeFile)
+      else
+        Dialogo.InitialDir := PDFExport.DefaultPath;
+      Dialogo.FileName := ChangeFileExt(ExtractFileName(NomeFile), '');
+      if not Dialogo.Execute then
+        exit;
+      NomeFile := ChangeFileExt(Dialogo.FileName, '.pdf');
+    finally
+      Dialogo.Free;
+    end;
+
+    result := EsportaPdfAccessibile(Report, PDFExport, NomeFile);
+  finally
+    PDFExport.PageNumbers := SalvaPageNumbers;
+    PDFExport.CurPage := SalvaCurPage;
+    PDFExport.FileName := SalvaFileName;
+    PDFExport.OpenAfterExport := SalvaOpenAfterExport;
+  end;
+
+  if result and ApriDopo then
+    ShellExecute(0, 'open', PChar(NomeFile), nil, nil, SW_SHOWNORMAL);
+end;
+
+class function TzFastReportEngine.EsportaPdfAccessibile(Report: TfrxReport; PDFExport: TfrxPDFExport; const FileName: string): Boolean;
+var
+  SalvaShowDialog: Boolean;
+  SalvaShowProgress: Boolean;
+  SalvaOpenAfterExport: Boolean;
+  SalvaOverwritePrompt: Boolean;
+  SalvaEmbeddedFonts: Boolean;
+  SalvaTransparency: Boolean;
+  SalvaStandard: TPDFStandard;
+  SalvaVersione: TPDFVersion;
+  SalvaFileName: string;
+  Opzioni: TPdfOpzioniAccessibilita;
+  Esito: TPdfEsitoAccessibilita;
+  Contenuto: TBytes;
+begin
+  Assert(assigned(Report));
+  Assert(assigned(PDFExport));
+  if FileName.IsEmpty then
+    raise EArgumentException.Create('EsportaPdfAccessibile: FileName non specificato.');
+
+  SalvaShowDialog := PDFExport.ShowDialog;
+  SalvaShowProgress := PDFExport.ShowProgress;
+  SalvaOpenAfterExport := PDFExport.OpenAfterExport;
+  SalvaOverwritePrompt := PDFExport.OverwritePrompt;
+  SalvaEmbeddedFonts := PDFExport.EmbeddedFonts;
+  SalvaTransparency := PDFExport.Transparency;
+  SalvaStandard := PDFExport.PDFStandard;
+  SalvaVersione := PDFExport.PDFVersion;
+  SalvaFileName := PDFExport.FileName;
+  try
+    // configurazione provata con veraPDF: PDF/A-1a con i caratteri incorporati (mappe
+    // ToUnicode per il testo); niente finestre, il file lo scrive questa procedura
+    PDFExport.ShowDialog := False;
+    PDFExport.ShowProgress := False;
+    PDFExport.OpenAfterExport := False;
+    PDFExport.OverwritePrompt := False;
+    PDFExport.EmbeddedFonts := True;
+    PDFExport.PDFStandard := psPDFA_1a;
+    PDFExport.FileName := FileName;
+
+    Opzioni := TPdfOpzioniAccessibilita.Predefinite;
+    // il titolo lo ha impostato ImpostaMetadatiPdf: descrizione o nome del modello
+    Opzioni.Titolo := Trim(PDFExport.Title);
+    Contenuto := TPdfRapportoFastReport.Esporta(Report, PDFExport, Opzioni, Esito);
+  finally
+    PDFExport.ShowDialog := SalvaShowDialog;
+    PDFExport.ShowProgress := SalvaShowProgress;
+    PDFExport.OpenAfterExport := SalvaOpenAfterExport;
+    PDFExport.OverwritePrompt := SalvaOverwritePrompt;
+    // prima lo standard: in PDF/A SetPDFStandard forza EmbeddedFonts, Transparency e
+    // PDFVersion, e SetEmbeddedFonts non accetta il falso
+    PDFExport.PDFStandard := SalvaStandard;
+    PDFExport.PDFVersion := SalvaVersione;
+    PDFExport.Transparency := SalvaTransparency;
+    PDFExport.EmbeddedFonts := SalvaEmbeddedFonts;
+    PDFExport.FileName := SalvaFileName;
+  end;
+
+  if not Esito.Corretto then
+    SiMain.LogWarning('PDF non accessibile: ' + FileName + ' - ' + string.Join('; ', Esito.Avvisi));
+
+  result := Length(Contenuto) > 0;
+  if result then
+    TFile.WriteAllBytes(FileName, Contenuto);
 end;
 
 // ------------------------------------------------------------------

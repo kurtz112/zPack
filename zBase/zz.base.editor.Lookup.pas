@@ -479,24 +479,52 @@ begin
   if SameText(NewName, InternalLookup.Name) then
     Exit;
 
+  // ZC 12.11.2026: il nome nuovo non deve esistere gia' (le collection del
+  // dizionario rifiutano i nomi doppi). Add e Assign passano da un nome doppio
+  // temporaneo, perche' Assign ricopia il nome della voce di partenza: il
+  // controllo si sospende solo li', la rinomina e' controllata.
+  if NewName.IsEmpty then
+    Exit;
+
+  if (zSystem.zLookups.IndexOf(NewName) <> -1) or (zSystem.zDataSets.IndexOf(NewName) <> -1) or (zSystem.zDbViews.IndexOf(NewName) <> -1) then
+  begin
+    ConfirmOk('Il nome "' + NewName + '" e'' gia'' usato da un lookup, un dataset o una vista.');
+    Exit;
+  end;
+
   /// ///////////////////////////
 
-  newDataSet := zSystem.zDataSets.Add;
-  if Assigned(InternalLookup.DataSet_Obj) then
-    newDataSet.Assign(InternalLookup.DataSet_Obj);
+  zSystem.zDataSets.DisableValidateName;
+  try
+    newDataSet := zSystem.zDataSets.Add;
+    if Assigned(InternalLookup.DataSet_Obj) then
+      newDataSet.Assign(InternalLookup.DataSet_Obj);
+  finally
+    zSystem.zDataSets.EnableValidateName;
+  end;
   newDataSet.Name := NewName;
 
-  newView := zSystem.zDbViews.Add;
+  zSystem.zDbViews.DisableValidateName;
+  try
+    newView := zSystem.zDbViews.Add;
 
-  if Assigned(InternalLookup.DbView_Obj) then
-    newView.Assign(InternalLookup.DbView_Obj);
+    if Assigned(InternalLookup.DbView_Obj) then
+      newView.Assign(InternalLookup.DbView_Obj);
+  finally
+    zSystem.zDbViews.EnableValidateName;
+  end;
   newView.Name := NewName;
   newView.DataSet := newDataSet.Name;
 
-  newLookup := zSystem.zLookups.Add;
+  zSystem.zLookups.DisableValidateName;
+  try
+    newLookup := zSystem.zLookups.Add;
 
-  if Assigned(InternalLookup) then
-    newLookup.Assign(InternalLookup);
+    if Assigned(InternalLookup) then
+      newLookup.Assign(InternalLookup);
+  finally
+    zSystem.zLookups.EnableValidateName;
+  end;
   newLookup.Name := NewName;
   newLookup.IsForeignKey := False;
   newLookup.DataSet := newDataSet.Name;

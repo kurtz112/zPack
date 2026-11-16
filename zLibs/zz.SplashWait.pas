@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-10-27
+// Ultima modifica: 2026-11-10
 // ---------------------------------------------------------------------------
 unit zz.SplashWait;
 
@@ -121,6 +121,12 @@ type
     // Il monitor di lavoro, scelto alla prima richiesta e poi mantenuto
     class function Monitor: TMonitor;
 
+    // Sostituisce la scelta di questo avvio con il monitor indicato: l'utente
+    // ha portato una finestra dell'avvio (la finestra di accesso) su un altro
+    // monitor, e da li' in poi schermata e finestra principale devono
+    // comparire su quello. Nil non cambia niente.
+    class procedure UseMonitor(TargetMonitor: TMonitor);
+
     // Segna dove sta la finestra, per il prossimo avvio. Da chiamare quando la
     // finestra principale si chiude.
     class procedure Remember(Form: TCustomForm);
@@ -233,7 +239,11 @@ type
     // TargetMonitor il monitor su cui stava, dove aprire la finestra modale.
     class function Suspend(out TargetMonitor: TMonitor): Boolean;
     // Rimette la schermata, sullo stesso monitor, se Suspend l'aveva tolta
-    class procedure Resume(WasShowing: Boolean);
+    class procedure Resume(WasShowing: Boolean); overload;
+    // Rimette la schermata sul monitor indicato, se Suspend l'aveva tolta:
+    // serve quando l'utente ha spostato su un altro monitor la finestra
+    // modale aperta al suo posto. Nil = lo stesso monitor di prima.
+    class procedure Resume(WasShowing: Boolean; TargetMonitor: TMonitor); overload;
   end;
 
   // Finestra di attesa centrata su un controllo.
@@ -658,6 +668,16 @@ begin
   FChosen := True;
 end;
 
+class procedure TWorkingMonitor.UseMonitor(TargetMonitor: TMonitor);
+begin
+  if TargetMonitor = nil then
+    Exit;
+
+  // Il punto e non il TMonitor, come in Monitor
+  FChosenPoint := TargetMonitor.WorkareaRect.CenterPoint;
+  FChosen := True;
+end;
+
 class procedure TWorkingMonitor.Forget;
 begin
   FChosen := False;
@@ -1038,8 +1058,19 @@ end;
 
 class procedure TSmartSplashForm.Resume(WasShowing: Boolean);
 begin
-  if WasShowing then
-    ShowOn(Screen.MonitorFromPoint(FLastShowCenter, mdNearest), '');
+  Resume(WasShowing, nil);
+end;
+
+class procedure TSmartSplashForm.Resume(WasShowing: Boolean; TargetMonitor: TMonitor);
+begin
+  if not WasShowing then
+    Exit;
+
+  if TargetMonitor = nil then
+    TargetMonitor := Screen.MonitorFromPoint(FLastShowCenter, mdNearest);
+  // PlaceOn aggiorna FLastShowCenter: una Suspend successiva (un dialogo
+  // durante l'apertura della finestra principale) ritrova il monitor nuovo
+  ShowOn(TargetMonitor, '');
 end;
 
 // ---------------------------------------------------------------------------

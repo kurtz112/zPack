@@ -61,7 +61,7 @@ type
     dxBarManager: TdxBarManager;
     PopupMenu: TdxBarPopupMenu;
     dxBarManagerBar: TdxBar;
-    dxBarButtonAnteprima: TdxBarButton;
+    dxBarButtonAnteprima: TdxBarLargeButton;
     dxBarButtonChiudi: TdxBarButton;
     dxBarSubItemSistema: TdxBarSubItem;
     dxBarButtonNuovo: TdxBarButton;
@@ -89,6 +89,13 @@ type
     tree: TcxTreeList;
     treeColumn: TcxTreeListColumn;
     treeImages: TcxImageList;
+    // "Sistema" in grande sulla barra: un TdxBarSubItem non ha la versione
+    // grande, quindi pulsante grande a tendina con il menu popSistema, che
+    // prende in costruzione le stesse voci di dxBarSubItemSistema (rimasto per
+    // il menu contestuale dell'albero)
+    dxBarLargeButtonSistema: TdxBarLargeButton;
+    popSistema: TdxBarPopupMenu;
+    procedure dxBarLargeButtonSistemaClick(Sender: TObject);
     procedure ActionListUpdate(Action: TBasicAction; var Handled: Boolean);
     procedure actPermessiAzioneExecute(Sender: TObject);
     procedure actPoliticheAccessiExecute(Sender: TObject);
@@ -147,6 +154,12 @@ type
 
     procedure ApplyRestrictions;
     function GetRestrictionManager: TRestrictionManager;
+    // menu Sistema visibile solo a chi ha il permesso, sia sulla barra sia
+    // nel menu contestuale
+    procedure AggiornaVisibilitaSistema;
+    // una sola fonte per le voci del menu Sistema: quelle del DFM su
+    // dxBarSubItemSistema, ricopiate nel menu a tendina del pulsante grande
+    procedure CopiaVociSistema;
   protected
   public
     constructor Create(aOwner: TComponent); override;
@@ -173,6 +186,7 @@ uses
   // per tipo. Nessuno la citava, quindi non finiva nell'eseguibile e le
   // tendine non comparivano.
   zOffice.Reports.PropertyEditors,
+  zOffice.Reports.ActionsBarHelper, // IconeGrandiDaAzioni
   zOffice.Stampanti;
 
 {$R *.DFM}
@@ -184,6 +198,10 @@ constructor TzReportsForm.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // icone dei pulsanti grandi a 32 px: AgganciaImmagini assegna LargeImages
+  // alla lista da 16 px, IconeGrandiDaAzioni la toglie
+  IconeGrandiDaAzioni(dxBarManager);
+  CopiaVociSistema;
   ReportsManager := nil;
   RestrictionManager := nil;
   zSystem := nil;
@@ -215,10 +233,7 @@ begin
   RestrictionManager.AddDefaultLevel(actRicaricaPolitiche, 'Base', TAccessLevel.alNone);
   RestrictionManager.AddDefaultLevel(Proprieta, 'Base', TAccessLevel.alNone);
 
-  if Assigned(zSystem) then
-    dxBarSubItemSistema.Visible := dx.Visible(zSystem.Authorizhed(REPORT_SYSTEM_MENU_PERMISSION))
-  else
-    dxBarSubItemSistema.Visible := dx.Visible(False);
+  AggiornaVisibilitaSistema;
 
   // Mantis #139 - 2026-09-19: il gestore sopravvive alla finestra (vive nel
   // DataModule), quindi l'aggancio va tolto sempre, anche se ShowModal
@@ -369,10 +384,41 @@ end;
 
 procedure TzReportsForm.ActionListUpdate(Action: TBasicAction; var Handled: Boolean);
 begin
+  AggiornaVisibilitaSistema;
+end;
+
+procedure TzReportsForm.AggiornaVisibilitaSistema;
+var
+  Visibilita: TdxBarItemVisible;
+begin
   if Assigned(zSystem) then
-    dxBarSubItemSistema.Visible := dx.Visible(zSystem.Authorizhed(REPORT_SYSTEM_MENU_PERMISSION))
+    Visibilita := dx.Visible(zSystem.Authorizhed(REPORT_SYSTEM_MENU_PERMISSION))
   else
-    dxBarSubItemSistema.Visible := dx.Visible(False);
+    Visibilita := dx.Visible(False);
+
+  dxBarSubItemSistema.Visible := Visibilita;
+  dxBarLargeButtonSistema.Visible := Visibilita;
+end;
+
+procedure TzReportsForm.CopiaVociSistema;
+var
+  indice: integer;
+  Origine, Copia: TdxBarItemLink;
+begin
+  popSistema.ItemLinks.Clear;
+
+  for indice := 0 to dxBarSubItemSistema.ItemLinks.Count - 1 do
+  begin
+    Origine := dxBarSubItemSistema.ItemLinks[indice];
+    Copia := popSistema.ItemLinks.Add(Origine.Item);
+    Copia.BeginGroup := Origine.BeginGroup;
+  end;
+end;
+
+procedure TzReportsForm.dxBarLargeButtonSistemaClick(Sender: TObject);
+begin
+  // tutto il pulsante apre il menu, non solo la freccia
+  dxBarLargeButtonSistema.DropDown(True);
 end;
 
 procedure TzReportsForm.actPermessiAzioneExecute(Sender: TObject);

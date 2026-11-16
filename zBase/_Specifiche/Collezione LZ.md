@@ -1,8 +1,8 @@
 ---
 area: Collezione LZ
 progetto: zBase
-aggiornato: 2026-11-01
-rilascio: OUT/20261101-specifiche-vive-zpack/003
+aggiornato: 2026-11-12
+rilascio: OUT/20261111-voci-doppie-nel-dizionario-lz/004
 ---
 
 # Collezione LZ
@@ -11,7 +11,7 @@ Questa specifica descrive la collezione degli oggetti del dizionario LZ così co
 
 **Come funziona.** Ogni collezione ha un nome di classe (`TzDataSets`, `TzDataModules`, `TzDbViews`, ...) che è anche il nome del suo membro nell'archivio: `TzDataSets.dfm` o `TzDataSets.json`. Il formato in scrittura lo decide una sola variabile globale, `zCollectionPersistence`, impostata (se serve) all'avvio; in lettura il formato si riconosce dai primi byte. Il JSON si scrive e si legge via RTTI sulle proprietà published, in flusso continuo, con le stesse regole di omissione dei valori predefiniti del DFM, così i due formati hanno lo stesso contenuto. In WT e Gesty nessuno modifica `zCollectionPersistence`: in produzione l'archivio è solo DFM.
 
-**Test che coprono quest'area.** Nessuna prova diretta. `Test.zSystem.Componenti` (classe `TTestRecordViewRows`, prova `Json_RoundTrip`) prova indirettamente il giro `AsJSON` → `AsJSON` su `TzRecordViewRows`: categorie, campi, proprietà booleane e intere, elenco di stringhe `Members`. Restano senza prova il DFM, `TZipper`, il riconoscimento del formato, gli errori di lettura, `ItemToJson`/`MergeIntoItem` e lo schema.
+**Test che coprono quest'area.** `Test.zCollection.NomiDoppi` prova l'indice per nome (ZBASE-COL-003), i nomi doppi (ZBASE-COL-005, ZBASE-COL-017) e il caricamento di una collezione che li contiene. `Test.zSystem.Componenti` (classe `TTestRecordViewRows`, prova `Json_RoundTrip`) prova indirettamente il giro `AsJSON` → `AsJSON` su `TzRecordViewRows`: categorie, campi, proprietà booleane e intere, elenco di stringhe `Members`. Restano senza prova il DFM, `TZipper`, il riconoscimento del formato, gli errori di lettura, `ItemToJson`/`MergeIntoItem` e lo schema.
 
 ## ZBASE-COL-001 Elementi con nome e ricerca per nome
 Ogni elemento è un `TzCollectionItem` con la proprietà published `Name`. La ricerca `IndexOf(Name)` scorre la collezione e confronta i nomi **senza distinguere maiuscole e minuscole** (`AnsiCompareText`); un nome vuoto non si trova mai (-1). `Exists(Name)` è `IndexOf >= 0`. `Get(Name, CanAppend)` restituisce l'elemento; se non c'è e `CanAppend` è vero (valore predefinito) ne aggiunge uno nuovo con quel nome e lo marca `IsNew`; con nome vuoto restituisce `nil` senza aggiungere. `Get(Name, StartPos)` cerca a partire dalla posizione indicata e non aggiunge mai. `Find(func)` restituisce il primo elemento per cui la funzione è vera, altrimenti `nil`.
@@ -36,12 +36,17 @@ Ogni elemento è un `TzCollectionItem` con la proprietà published `Name`. La ri
 - **Allora** `IsNew` è falso
 
 ## ZBASE-COL-003 Indice per nome facoltativo (`IndexEnabled`)
-Con `IndexEnabled := True` la collezione costruisce un dizionario nome → posizione (`Reindex`); a parità di nome vale il primo elemento. Finché l'indice è attivo `IndexOf` cerca solo nel dizionario: il confronto **distingue** maiuscole e minuscole e i parametri `StartPos`, `ExcludeIndex` e `UseStartingWith` non hanno effetto. L'indice non si aggiorna da solo quando si aggiunge, rinomina o elimina un elemento: va ricostruito con `Reindex` o spegnendo e riaccendendo `IndexEnabled`. `IndexEnabled := False` svuota il dizionario. Oggi lo usa solo `zSystem_Init`, attorno al riallineamento di `zDataDictionary` dai metadati (vedi DIV-COL-2). `TzDomains` ha un proprio indice interno, insensibile alle maiuscole, che usa solo quando `IndexEnabled` è falso.
+Con `IndexEnabled := True` la collezione costruisce un dizionario nome → posizione (`Reindex`) con la chiave in maiuscolo: la ricerca **non distingue** maiuscole e minuscole, come la scansione, e a parità di nome vale la posizione più bassa. L'indice risponde solo alla ricerca semplice; con `StartPos`, `ExcludeIndex` o `UseStartingWith` `IndexOf` scorre la collezione come a indice spento. L'indice segue da solo le modifiche: un elemento aggiunto in coda e ancora senza nome (`Add`, `Get` con `CanAppend`) entra nell'indice con il primo nome; un'eliminazione, un inserimento in mezzo, una rinomina vera o un riordino che cambia le posizioni lo fanno ricostruire alla ricerca successiva; se alla posizione ricordata c'è un altro nome (spostamento senza notifica) la ricerca lo ricostruisce subito. `IndexEnabled := False` svuota il dizionario. Oggi lo usa solo `zSystem_Init`, attorno al riallineamento di `zDataDictionary` dai metadati. `TzDomains` ha un proprio indice interno, insensibile alle maiuscole, che usa solo quando `IndexEnabled` è falso.
 
 ### Scenario: indice attivo
 - **Dato** una collezione con `IndexEnabled = True` e l'elemento `CLIENTI`
 - **Quando** si chiama `IndexOf('clienti')`
-- **Allora** il risultato è -1
+- **Allora** il risultato è la posizione di `CLIENTI`
+
+### Scenario: Get con l'indice attivo
+- **Dato** una collezione con `IndexEnabled = True` senza l'elemento `B`
+- **Quando** si chiama `Get('B')` e poi `Get('b')`
+- **Allora** la seconda chiamata restituisce l'elemento creato dalla prima, senza aggiungerne un altro
 
 ## ZBASE-COL-004 Ordinamento
 Il costruttore riceve `aSorted` (vero se non indicato). Con `Sorted` vero la collezione si riordina per nome con `AnsiCompareStr` (che **distingue** le maiuscole) a ogni notifica di cambiamento della collezione (`Update`), quindi a ogni aggiunta, eliminazione o `EndUpdate`; dentro `BeginUpdate`/`EndUpdate` si riordina una volta sola alla fine. Assegnare il nome a un elemento non è una notifica: un elemento aggiunto e poi nominato resta dove l'ha messo l'aggiunta finché non arriva il cambiamento successivo (DIV-COL-4). Le collezioni annidate dei metadati (`TzmdTable.Fields`, `PrimaryKey`, ...) e le collezioni di `TzMetadata` sono create non ordinate e conservano l'ordine di lettura.
@@ -52,13 +57,23 @@ Il costruttore riceve `aSorted` (vero se non indicato). Con `Sorted` vero la col
 - **Allora** gli elementi sono `A`, `B`, `C`
 
 ## ZBASE-COL-005 Nomi duplicati
-La collezione ammette due elementi con lo stesso nome: la proprietà `NameDuplicates` (predefinita `ndAllow`) non ha effetto, perché il controllo in `ValidateName` è commentato (DIV-COL-3). `GetDuplicates` elenca un nome per riga, con il numero fra parentesi se compare più di due volte (`ANAGRAFICA (3)`); `DropDuplicates` tiene il primo elemento di ogni nome ed elimina gli altri. Entrambe confrontano i nomi distinguendo le maiuscole (DIV-COL-5). La ricerca per nome (ZBASE-COL-001) restituisce sempre il primo.
+`NameDuplicates` (predefinita `ndAllow`) decide che cosa succede quando a un elemento si dà il nome di un altro della stessa collezione, senza distinzione di maiuscole: `ndAllow` lo ammette, `ndAutoRename` aggiunge al nome il primo suffisso `_1`, `_2`, ... libero, `ndRaiseError` solleva `EzCollectionDuplicateName` e il nome non cambia. Il controllo (`ValidateName`, chiamato dal setter di `Name`) non scatta: durante `LoadFromStream` (`Loading` vero), perché un dizionario che ha già nomi doppi deve potersi aprire; fra `DisableValidateName` ed `EnableValidateName` (si annidano), che servono alle copie che passano da un nome doppio temporaneo (`Add`, `Assign` dalla voce di partenza, che ricopia il nome, poi la rinomina: «Nuovo Lookup» in `frmNuovaLookup` e `zz.base.editor.Lookup`); quando il nome cambia solo nelle maiuscole. `TzSystem` mette `ndRaiseError` sulle 21 collezioni di primo livello del dizionario (`DictionaryCollections`, lo stesso elenco di `LzCollections`); le collezioni annidate (colonne, controlli) restano `ndAllow`. `GetDuplicates` (uguale a `GetDuplicateNames` di `TzCustomCollection`) elenca un nome per riga, senza distinzione di maiuscole, con il nome della prima voce e il numero fra parentesi se compare più di due volte (`ANAGRAFICA (3)`). `DropDuplicates` tiene il primo elemento di ogni nome ed elimina gli altri, distinguendo le maiuscole (DIV-COL-5). La ricerca per nome (ZBASE-COL-001) restituisce sempre il primo.
 
 ### Scenario: duplicati
 - **Dato** tre elementi `X` e due elementi `Y`
 - **Quando** si chiama `GetDuplicates`
 - **Allora** il risultato contiene le righe `X (3)` e `Y`
 - **E** dopo `DropDuplicates` resta un solo `X` e un solo `Y`, quelli in posizione più bassa
+
+### Scenario: nome già presente
+- **Dato** una collezione con `NameDuplicates = ndRaiseError` e l'elemento `Clienti`
+- **Quando** a un altro elemento si assegna il nome `CLIENTI`
+- **Allora** si solleva `EzCollectionDuplicateName` e l'elemento conserva il nome di prima
+
+### Scenario: caricamento con nomi doppi
+- **Dato** un archivio con due elementi `DOPPIA` e una collezione con `NameDuplicates = ndRaiseError`
+- **Quando** la collezione viene caricata
+- **Allora** il caricamento riesce con entrambi gli elementi, e un nome doppio assegnato dopo si rifiuta
 
 ## ZBASE-COL-006 Master e dettaglio
 Una collezione può avere un elemento `Master`: assegnarlo la toglie dall'elenco `Details` del master precedente e la aggiunge a quello del nuovo. Distruggere la collezione la toglie dall'elenco del master; distruggere l'elemento master azzera il `Master` delle sue collezioni dettaglio senza distruggerle. `RemoveFromCollection` elimina l'elemento passando da `Collection.Delete`, quindi con le notifiche della collezione; un elemento senza collezione viene solo liberato.
@@ -185,16 +200,24 @@ Un errore di estrazione o di aggiunta di un membro (password mancante o sbagliat
 - **Quando** si chiama `LoadCollection`
 - **Allora** compare il messaggio «Lettura di TzDataSets.dfm in <archivio> fallita: ...» e l'eccezione arriva al chiamante
 
+## ZBASE-COL-017 Nomi doppi nel dizionario: patch, verifica e salvataggio
+Una patch (`TzCollectionPatch`) con `modifica` su un nome che indica più voci, al primo livello o in un segmento del percorso, va in conflitto: in una collezione ordinata la voce trovata per prima cambia a ogni riordino, quindi la patch non saprebbe quale voce tocca. `elimina` resta ammessa su un nome doppio, perché la sanatura è due `elimina` e un `aggiungi`. `TzSystemVerifier.VerifyDuplicates` (`CheckDuplicates`) scorre tutte le collezioni di primo livello e segnala ogni nome doppio come errore. Il salvataggio dell'archivio non si blocca: `TzSystem.SaveZip` mostra l'elenco dei nomi doppi (al massimo 20 righe) prima di salvare e `WriteZip` lo scrive nel registro a ogni salvataggio (`DuplicateNamesReport`, una riga «Collezione: nome» per nome).
+
+### Scenario: modifica di un nome doppio
+- **Dato** `zTips` con due voci `DOPPIA`
+- **Quando** si verifica una patch con `modifica` di `DOPPIA`
+- **Allora** l'operazione è in conflitto, e una patch con due `elimina` di `DOPPIA` e un `aggiungi` lascia una sola voce
+
 ## Divergenze note
 Si decidono nella voce R-201 di `Attivita Rinviate.md`; quelle marcate «dedotta» vengono dalla lettura del codice, senza prova eseguita.
 
 | Codice | Divergenza | Conseguenza |
 |---|---|---|
 | DIV-COL-1 🟡 (dedotta) | `TZipper.SaveCollection` esce subito se la collezione è vuota (commento «ZZ 23.02.2016 Tentativo di evitare la rottura dell'lz»): il membro vecchio non viene né cancellato né riscritto | Svuotare una collezione (per esempio eliminare l'unica voce, anche con una patch) non arriva mai all'archivio: al caricamento successivo gli elementi eliminati ricompaiono |
-| DIV-COL-2 🟡 (dedotta) | Con `IndexEnabled` vero `IndexOf` distingue le maiuscole, ignora `StartPos`, `ExcludeIndex` e `UseStartingWith`, e l'indice non segue aggiunte, rinomine ed eliminazioni | Lo stesso `IndexOf` cambia contratto a seconda dello stato: con l'indice attivo un nome scritto in modo diverso non si trova, un elemento aggiunto non si trova e `Get` con `CanAppend` può creare un doppione. Oggi l'uso in `zSystem_Init` è innocuo perché i nomi arrivano già maiuscoli e una volta sola |
-| DIV-COL-3 🟢 (dedotta) | `NameDuplicates` (`ndAutoRename`, `ndRaiseError`) è pubblica ma `ValidateName` è tutta commentata | Chi imposta `ndRaiseError` crede di essere protetto dai doppioni e non lo è |
+| DIV-COL-2 ✅ risolta il 2026-11-12 (rilascio `OUT/20261111-voci-doppie-nel-dizionario-lz/004`) | Con `IndexEnabled` vero `IndexOf` distingueva le maiuscole, ignorava `StartPos`, `ExcludeIndex` e `UseStartingWith`, e l'indice non seguiva aggiunte, rinomine ed eliminazioni | Lo stesso `IndexOf` cambia contratto a seconda dello stato: con l'indice attivo un nome scritto in modo diverso non si trova, un elemento aggiunto non si trova e `Get` con `CanAppend` può creare un doppione. Oggi l'uso in `zSystem_Init` è innocuo perché i nomi arrivano già maiuscoli e una volta sola |
+| DIV-COL-3 ✅ risolta il 2026-11-12 (rilascio `OUT/20261111-voci-doppie-nel-dizionario-lz/004`) | `NameDuplicates` (`ndAutoRename`, `ndRaiseError`) era pubblica ma `ValidateName` era tutta commentata | Chi imposta `ndRaiseError` crede di essere protetto dai doppioni e non lo è |
 | DIV-COL-4 🟢 (dedotta) | In una collezione ordinata l'elemento aggiunto viene ordinato quando ha ancora il nome vuoto (va in testa); il nome assegnato dopo non lo ricolloca | Dopo `Get` con `CanAppend` o un'aggiunta da patch l'elemento resta in prima posizione fino alla notifica successiva, e può essere salvato in quella posizione: differenze spurie nei file esplosi |
-| DIV-COL-5 🟢 (dedotta) | `IndexOf` non distingue le maiuscole, mentre `GetDuplicates`, `DropDuplicates` e l'ordinamento (`AnsiCompareStr`) le distinguono | `Clienti` e `CLIENTI` sono lo stesso elemento per la ricerca ma non sono doppioni per `GetDuplicates`, che quindi non segnala il caso più insidioso |
+| DIV-COL-5 🟢 (dedotta; in parte risolta il 2026-11-12) | `IndexOf` e, dal rilascio `OUT/20261111-voci-doppie-nel-dizionario-lz/004`, `GetDuplicates` non distinguono le maiuscole, mentre `DropDuplicates` e l'ordinamento (`AnsiCompareStr`) le distinguono | `Clienti` e `CLIENTI` sono lo stesso elemento per la ricerca ma `DropDuplicates` li tiene entrambi |
 | DIV-COL-6 🟢 (dedotta) | Il commento di `OnLoadError` dice che senza gestore l'errore propaga e che decide il chiamante, ma il costruttore assegna sempre il dialogo `DefaultCollectionLoadErrorEvent` | Un programma senza finestre che non sostituisce il gestore resta bloccato sul dialogo (lo ha dovuto fare a mano `zlz`) |
 | DIV-COL-7 🟢 (dedotta) | `TZipper.FileExists` cerca solo il membro `.dfm` (`FullFileName` con formato predefinito DFM) | Con un archivio solo JSON risponde falso; oggi nessuno la chiama (l'unica chiamata in `zSystem.LoadZip` è commentata) |
 | DIV-COL-8 🟢 (dedotta) | `TzComponentList<T>.ItemByName` non assegna il risultato quando il nome non c'è | Restituisce un riferimento casuale invece di `nil`; oggi non è usata |

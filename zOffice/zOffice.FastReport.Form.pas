@@ -161,6 +161,7 @@ type
     procedure VersioniDocumentoExecute(Sender: TObject);
   private
     PDFExport: TfrxPDFExport;
+    FReport: TfrxReport;
     FAzioniDocumento: TzDocumentActionsBarHelper;
   private
     procedure UpdateStatusBar;
@@ -173,6 +174,7 @@ implementation
 
 uses
   System.IOUtils,
+  zOffice.Reports.FastReport, // EsportaPdfAccessibile
   zMsg,
   zDX;
 
@@ -193,6 +195,7 @@ begin
   AReport.Preview := frxPreview;
   AReport.ShowPreparedReport;
   PDFExport := APDFExport;
+  FReport := AReport;
 
   // azioni documentali: il gruppo "Documento" e' nel DFM (TdxBar + bottoni +
   // TAction); qui riceviamo l'helper da agganciare all'OnUpdate/OnExecute di
@@ -201,29 +204,16 @@ begin
   if assigned(SetupAzioniDocumento) then
     FAzioniDocumento := SetupAzioniDocumento(Self,
       function: string
-      var
-        salvaShowDialog: Boolean;
-        salvaOpenAfterExport: Boolean;
-        salvaFileName: string;
       begin
         if not assigned(PDFExport) then
           raise Exception.Create('Export PDF non disponibile in questa anteprima');
 
         result := TPath.ChangeExtension(TPath.GetTempFileName, '.pdf');
 
-        salvaShowDialog := PDFExport.ShowDialog;
-        salvaOpenAfterExport := PDFExport.OpenAfterExport;
-        salvaFileName := PDFExport.FileName;
-        try
-          PDFExport.ShowDialog := False;
-          PDFExport.OpenAfterExport := False;
-          PDFExport.FileName := result;
-          frxPreview.Export(PDFExport);
-        finally
-          PDFExport.ShowDialog := salvaShowDialog;
-          PDFExport.OpenAfterExport := salvaOpenAfterExport;
-          PDFExport.FileName := salvaFileName;
-        end;
+        // PDF accessibile (PDF/UA-1) dalle pagine preparate, comprese le modifiche fatte
+        // in anteprima: e' il file che diventa allegato, viene firmato e puo' arrivare al
+        // cittadino. Le impostazioni dell'esportatore tornano com'erano dopo la chiamata
+        TzFastReportEngine.EsportaPdfAccessibile(AReport, PDFExport, result);
       end);
 
   // il Tag e la caption iniziale delle azioni li imposta l'helper, per nome,
@@ -232,6 +222,10 @@ begin
     FAzioniDocumento.InizializzaAzioniDocumento(ActionList);
 
   barDocumento.Visible := assigned(FAzioniDocumento);
+
+  // visibilita' e abilitazione dei pulsanti decise prima del primo disegno:
+  // altrimenti compaiono tutti e quelli non disponibili spariscono un istante dopo
+  AggiornaAzioniPrimaDiMostrare(ActionList);
 
   ShowModal;
 end;
@@ -314,11 +308,11 @@ begin
       // mrNo: prosegue con l'esportazione normale
     end;
 
+  // PDF accessibile (PDF/UA-1) dalle pagine preparate, comprese le modifiche fatte in
+  // anteprima: dialogo delle impostazioni di FastReport, scelta del file, correzione in
+  // memoria e una sola scrittura. Prima frxPreview.Export scriveva da se' il file
   if assigned(PDFExport) then
-  begin
-    PDFExport.ShowDialog := True;
-    frxPreview.Export(PDFExport);
-  end;
+    TzFastReportEngine.EsportaPdfAccessibileConDialogo(FReport, PDFExport, frxPreview.PageNo);
 end;
 
 procedure TzOfficeFastReportForm.actEmailExecute(Sender: TObject);
@@ -350,7 +344,10 @@ constructor TzOfficeFastReportForm.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // pulsanti grandi collegati a una TAction: icona grande invece di quella a 16 px
+  IconeGrandiDaAzioni(dxBarManager);
   PDFExport := nil;
+  FReport := nil;
 end;
 
 procedure TzOfficeFastReportForm.actZoomPageWidthExecute(Sender: TObject);

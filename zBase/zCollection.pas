@@ -42,6 +42,10 @@ type
     StrictJSON: Boolean; // se True, in lettura JSON una proprieta' sconosciuta o un valore non valido sollevano EzJsonReadError (strumenti di verifica)
   end;
 
+  // ZC 12.11.2026: sollevata da TzCollectionItem.ValidateName quando, con
+  // NameDuplicates = ndRaiseError, si da' a una voce il nome di un'altra
+  EzCollectionDuplicateName = class(Exception);
+
   TzCustomCollection = class(TCollection)
   private
     FImageIndex: Integer;
@@ -49,6 +53,8 @@ type
     FMaster: TzCollectionItem;
     FName: string;
     FNameDuplicates: TNameDuplicates;
+    // ZC 12.11.2026: contatore di DisableValidateName / EnableValidateName
+    FValidateNameDisabled: Integer;
     FOnChange: TNotifyEvent;
     FOnLoadErrorCallback: TzCollectionLoadErrorEvent;
     FSorted: Boolean;
@@ -83,6 +89,23 @@ type
     function CanDelete: Boolean; virtual;
     //
     function IndexOf(const Name: string; StartPos: Integer = 0; ExcludeIndex: Integer = -1; UseStartingWith: Boolean = False): Integer; overload; virtual;
+    // ZC 12.11.2026: prima voce con quel nome diversa da quella in posizione
+    // ExcludeIndex, senza distinzione di maiuscole; -1 se non c'e'
+    function IndexOfOther(const Name: string; const ExcludeIndex: Integer): Integer;
+
+    // ZC 12.11.2026: sospendono il controllo dei nomi doppi di ValidateName
+    // (NameDuplicates) per le copie che passano da un nome doppio
+    // temporaneo: Add, Assign dalla voce di partenza (che ricopia il nome),
+    // poi la rinomina. Si annidano; sempre in coppia, con try/finally.
+    procedure DisableValidateName;
+    procedure EnableValidateName;
+    function ValidateNameEnabled: Boolean;
+    // ZC 12.11.2026: nomi doppi, uno per riga, senza distinzione di maiuscole;
+    // (N) se il nome compare piu' di due volte; '' se non ce ne sono
+    function GetDuplicateNames: string;
+    // ZC 12.11.2026: vero durante LoadFromStream; ValidateName non controlla,
+    // perche' un dizionario che ha gia' nomi doppi deve potersi aprire
+    property Loading: Boolean read FLoading;
     function Join(Detail: TzCustomCollection; JoinOperator: TJoinOperator = joIntersect): TzCollectionItemDynArray;
 
     procedure FillTreeList(MasterNode: TcxTreeListNode); virtual;
@@ -182,7 +205,13 @@ type
     procedure SetAsDFM(const Value: string);
     procedure SetAsJSON(const Value: string);
   protected
+    // ZC 12.11.2026: chiave AnsiUpperCase(Name) -> posizione della prima voce
+    // con quel nome, come la ricerca lineare. FIndexDirty dice che le
+    // posizioni non sono piu' affidabili: la prossima ricerca lo ricostruisce
     indexDict: TDictionary<string, Integer>;
+    FIndexDirty: Boolean;
+    procedure Notify(Item: TCollectionItem; Action: System.Classes.TCollectionNotification); override;
+    procedure ItemNameChanged(const OldName, NewName: string; const index: Integer); override;
   protected
     procedure DoSort; override;
     function CompareItems(Item1, Item2: TzCollectionItem): Integer; virtual;
@@ -455,6 +484,15 @@ begin
         Result := CompareItems(A, B);
       end));
 
+    // ZC 12.11.2026: se l'ordine cambia, le posizioni dell'indice per nome
+    // non valgono piu'
+    for i := 0 to High(Arr) do
+      if Arr[i].index <> i then
+      begin
+        FIndexDirty := True;
+        Break;
+      end;
+
     // 3. riassegna gli indici una sola volta dentro BeginUpdate/EndUpdate
     BeginUpdate;
     try
@@ -621,37 +659,10 @@ begin
   end;
 end;
 
+// ZC 12.11.2026: vedi TzCustomCollection.GetDuplicateNames
 function TzCollection<T>.GetDuplicates: string;
-var
-  Dictionary: TDictionary<string, Integer>;
-  Item: T;
-  cnt: Integer;
-  pair: TPair<string, Integer>;
 begin
-  Result := '';
-
-  Dictionary := TDictionary<string, Integer>.Create;
-  try
-    for Item in Self do
-      if Dictionary.ContainsKey(Item.Name) then
-        Dictionary[Item.Name] := Dictionary[Item.Name] + 1
-      else
-        Dictionary.Add(Item.Name, 1);
-
-    for pair in Dictionary do
-      if pair.Value > 1 then
-      begin
-        if not Result.IsEmpty then
-          Result := Result + sLineBreak;
-
-        if pair.Value > 2 then
-          Result := Result + pair.Key + ' (' + pair.Value.ToString + ')'
-        else
-          Result := Result + pair.Key;
-      end;
-  finally
-    FreeAndNil(Dictionary);
-  end;
+  Result := GetDuplicateNames;
 end;
 
 function TzCollection<T>.GetEnumerator: TCollectionEnumerator;
@@ -745,6 +756,7 @@ function TzCollection<T>.IndexOf(const Name: string; StartPos: Integer = 0; Excl
 var
   found: Boolean;
   i: Integer;
+  Key: string;
 begin
   // inherited;
   // sizCollection.LogString('IndexOf', ClassName);
@@ -754,11 +766,29 @@ begin
   if Name = '' then
     exit;
 
-  if IndexEnabled then
+  // ZC 12.11.2026: l'indice risponde solo alla ricerca semplice, e con lo
+  // stesso risultato della scansione (prima voce, senza distinzione di
+  // maiuscole). Prima distingueva le maiuscole, ignorava StartPos,
+  // ExcludeIndex e UseStartingWith e non seguiva aggiunte, eliminazioni,
+  // rinomine e riordini (DIV-COL-2 della specifica Collezione LZ).
+  if IndexEnabled and (StartPos = 0) and (ExcludeIndex = -1) and not UseStartingWith then
   begin
+    Key := AnsiUpperCase(Name);
 
-    if not indexDict.TryGetValue(Name, Result) then
-      Result := -1;
+    if FIndexDirty then
+      Reindex;
+
+    if not indexDict.TryGetValue(Key, Result) then
+      exit(-1);
+
+    // posizioni cambiate senza notifica (spostamento di una voce): si ricostruisce
+    if (Result >= count) or (AnsiCompareText(Items[Result].Name, Name) <> 0) then
+    begin
+      Reindex;
+
+      if not indexDict.TryGetValue(Key, Result) then
+        Result := -1;
+    end;
   end
   else
   begin
@@ -794,13 +824,68 @@ end;
 
 procedure TzCollection<T>.Reindex;
 var
-  Item: T;
+  i: Integer;
+  Key: string;
 begin
   indexDict.Clear;
 
-  for Item in Self do
-    if not indexDict.ContainsKey(Item.Name) then
-      indexDict.Add(Item.Name, Item.index);
+  // ZC 12.11.2026: chiave in maiuscolo; a parita' di nome vale la posizione piu' bassa
+  for i := 0 to count - 1 do
+  begin
+    Key := AnsiUpperCase(Items[i].Name);
+
+    if not Key.IsEmpty then
+      if not indexDict.ContainsKey(Key) then
+        indexDict.Add(Key, i);
+  end;
+
+  FIndexDirty := False;
+end;
+
+// ZC 12.11.2026: una voce aggiunta in coda e ancora senza nome (Add, Get con
+// CanAppend) non sposta le altre e non ha chiave: l'indice resta valido e la
+// voce vi entra con il primo nome (ItemNameChanged). Ogni altro caso
+// (eliminazione, inserimento in mezzo, voce rimessa con il suo nome) lo fa
+// ricostruire alla prossima ricerca.
+procedure TzCollection<T>.Notify(Item: TCollectionItem; Action: System.Classes.TCollectionNotification);
+begin
+  inherited;
+
+  if not FIndexEnabled or FIndexDirty then
+    exit;
+
+  if Action = System.Classes.cnAdded then
+    if Item.index = count - 1 then
+      if TzCollectionItem(Item).Name.IsEmpty then
+        exit;
+
+  FIndexDirty := True;
+end;
+
+procedure TzCollection<T>.ItemNameChanged(const OldName, NewName: string; const index: Integer);
+var
+  Key: string;
+  Existing: Integer;
+begin
+  inherited;
+
+  if not FIndexEnabled or FIndexDirty then
+    exit;
+
+  // stessa chiave: niente cambia (InitDataDictionary riassegna il nome letto dai metadati)
+  if AnsiCompareText(OldName, NewName) = 0 then
+    exit;
+
+  if OldName.IsEmpty and not NewName.IsEmpty and (index >= 0) then
+  begin
+    Key := AnsiUpperCase(NewName);
+
+    if not indexDict.TryGetValue(Key, Existing) or (Existing > index) then
+      indexDict.AddOrSetValue(Key, index);
+  end
+  else
+    // una vera rinomina: la chiave vecchia puo' servire a un'altra voce con lo stesso nome
+    FIndexDirty := True;
 end;
 
 procedure TzCollection<T>.SetIndexEnabled(const Value: Boolean);
@@ -810,7 +895,10 @@ begin
   if IndexEnabled then
     Reindex
   else
+  begin
     indexDict.Clear;
+    FIndexDirty := False;
+  end;
 end;
 
 { TzCollection<T>.TCollectionEnumerator }
@@ -1058,11 +1146,50 @@ begin
   end;
 end;
 
+// ZC 12.11.2026: riattivato (era tutto commentato, sotto il testo di prima).
+// Controlla solo fuori dal caricamento (un dizionario con nomi doppi deve
+// potersi aprire), solo se la collection non e' ndAllow e solo se il
+// controllo non e' sospeso (DisableValidateName). TzSystem mette ndRaiseError
+// sulle collection di primo livello del dizionario.
 procedure TzCollectionItem.ValidateName(var Value: string);
 var
-  i: Integer;
-  zCollection: TzCollection<TzCollectionItem>;
+  Owner: TzCustomCollection;
+  Counter: Integer;
 begin
+  if not (Collection is TzCustomCollection) then
+    exit;
+
+  Owner := TzCustomCollection(Collection);
+
+  if Owner.NameDuplicates = ndAllow then
+    exit;
+
+  if Owner.FLoading or not Owner.ValidateNameEnabled then
+    exit;
+
+  if Value.IsEmpty then
+    exit;
+
+  // stesso nome, al piu' con altre maiuscole: non nasce nessun doppione nuovo
+  if AnsiCompareText(Value, FName) = 0 then
+    exit;
+
+  if Owner.IndexOfOther(Value, index) = -1 then
+    exit;
+
+  case Owner.NameDuplicates of
+    ndAutoRename:
+      begin
+        Counter := 1;
+        while Owner.IndexOfOther(Value + '_' + IntToStr(Counter), index) <> -1 do
+          Inc(Counter);
+        Value := Value + '_' + IntToStr(Counter);
+      end;
+    ndRaiseError:
+      raise EzCollectionDuplicateName.CreateFmt('Nome doppio nella collection %s: esiste gia'' una voce "%s".', [Owner.Name, Value]);
+  end;
+
+  // Testo di prima, commentato:
   // zCollection := TzCollection<TzCollectionItem>(Collection);
   //
   // if not Assigned(zCollection) then
@@ -1103,6 +1230,7 @@ begin
   FSorted := aSorted; // ZZ 09.05.2017 da fare solo sui domini
   FSorting := False;
   FNameDuplicates := ndAllow;
+  FValidateNameDisabled := 0;
   LoadErrorIgnoreAll := False;
   Name := aName;
   ImageIndex := aImageIndex;
@@ -1263,6 +1391,90 @@ begin
   Result := -1;
 end;
 
+// ZC 12.11.2026: la prima ricerca passa dagli indici per nome (TzDomains,
+// IndexEnabled); solo se trova proprio la voce esclusa si prosegue oltre
+function TzCustomCollection.IndexOfOther(const Name: string; const ExcludeIndex: Integer): Integer;
+begin
+  Result := IndexOf(Name);
+
+  if (Result <> -1) and (Result = ExcludeIndex) then
+    Result := IndexOf(Name, Result + 1);
+end;
+
+// ZC 12.11.2026: senza distinzione di maiuscole, come IndexOf (prima
+// distingueva: Clienti e CLIENTI non risultavano doppi, ma la ricerca ne vede
+// uno solo). Il nome riportato e' quello della prima voce, i nomi escono
+// nell'ordine della collection.
+function TzCustomCollection.GetDuplicateNames: string;
+var
+  Conteggi: TDictionary<string, Integer>;
+  PrimoNome: TDictionary<string, string>;
+  Ordine: TList<string>;
+  i: Integer;
+  Item: TzCollectionItem;
+  Chiave: string;
+  Quante: Integer;
+begin
+  Result := '';
+
+  Conteggi := TDictionary<string, Integer>.Create;
+  PrimoNome := TDictionary<string, string>.Create;
+  Ordine := TList<string>.Create;
+  try
+    for i := 0 to Count - 1 do
+    begin
+      Item := TzCollectionItem(Items[i]);
+      if Item.Name.IsEmpty then
+        Continue;
+
+      Chiave := AnsiUpperCase(Item.Name);
+      if Conteggi.TryGetValue(Chiave, Quante) then
+        Conteggi[Chiave] := Quante + 1
+      else
+      begin
+        Conteggi.Add(Chiave, 1);
+        PrimoNome.Add(Chiave, Item.Name);
+        Ordine.Add(Chiave);
+      end;
+    end;
+
+    for Chiave in Ordine do
+    begin
+      Quante := Conteggi[Chiave];
+      if Quante > 1 then
+      begin
+        if not Result.IsEmpty then
+          Result := Result + sLineBreak;
+
+        if Quante > 2 then
+          Result := Result + PrimoNome[Chiave] + ' (' + Quante.ToString + ')'
+        else
+          Result := Result + PrimoNome[Chiave];
+      end;
+    end;
+  finally
+    FreeAndNil(Ordine);
+    FreeAndNil(PrimoNome);
+    FreeAndNil(Conteggi);
+  end;
+end;
+
+procedure TzCustomCollection.DisableValidateName;
+begin
+  Inc(FValidateNameDisabled);
+end;
+
+procedure TzCustomCollection.EnableValidateName;
+begin
+  if FValidateNameDisabled > 0 then
+    Dec(FValidateNameDisabled);
+end;
+
+function TzCustomCollection.ValidateNameEnabled: Boolean;
+begin
+  Result := FValidateNameDisabled = 0;
+end;
+
 function TzCustomCollection.IsEmpty: Boolean;
 begin
   Result := count = 0;
@@ -1302,16 +1514,22 @@ begin
 
   Format := TzCollectionJson.DetectFormat(Stream);
 
-  if Format = pfJSON then
-  begin
-    Options := TJsonSerializerOptions.Default;
-    Options.StrictMode := zCollectionPersistence.StrictJSON;
-    Options.OnReadProblem := JsonReadProblem;
-    TzCollectionJson.LoadFromStream(Self, Stream, Options);
-  end
-  else
-    // tutto il body originale (DFM via TReader/Wrapper)
-    LoadFromStreamDFM(Stream);
+  // ZC 12.11.2026: durante la lettura ValidateName non controlla i nomi doppi
+  FLoading := True;
+  try
+    if Format = pfJSON then
+    begin
+      Options := TJsonSerializerOptions.Default;
+      Options.StrictMode := zCollectionPersistence.StrictJSON;
+      Options.OnReadProblem := JsonReadProblem;
+      TzCollectionJson.LoadFromStream(Self, Stream, Options);
+    end
+    else
+      // tutto il body originale (DFM via TReader/Wrapper)
+      LoadFromStreamDFM(Stream);
+  finally
+    FLoading := False;
+  end;
 
   CollectionLoaded;
 

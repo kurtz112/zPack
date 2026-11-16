@@ -48,6 +48,7 @@ uses
   System.Actions,
   System.UITypes,
   Vcl.ActnList,
+  dxBar,
   zMsg,
   zOffice.Reports.Controller;
 
@@ -171,7 +172,58 @@ type
     property RichiediConferma: Boolean read FRichiediConferma write FRichiediConferma;
   end;
 
+// Richiama subito l'OnUpdate di tutte le azioni dell'ActionList. Da chiamare
+// nei viewer appena prima di ShowModal: le azioni partono visibili dal DFM e
+// la VCL richiama l'OnUpdate solo al primo momento di inattivita', quando la
+// form e' gia' disegnata. Senza questa chiamata l'operatore vede comparire
+// tutti i pulsanti e subito dopo sparire quelli non disponibili.
+procedure AggiornaAzioniPrimaDiMostrare(ActionList: TCustomActionList);
+
+// Pulsanti grandi collegati a una TAction: l'azione imposta solo ImageIndex,
+// LargeImageIndex resta -1 e DevExpress disegna l'icona piccola (16 px) anche
+// sul pulsante grande. Qui LargeImageIndex prende ImageIndex.
+// Dimensione: dx.Immagini e' una lista SVG da 16x16. Con LargeImages vuoto
+// DevExpress usa Images anche per i pulsanti grandi e li disegna a
+// SVGOptions.LargeSize (32 px, UseRegularAsLarge vero di norma); con
+// LargeImages = la stessa lista le icone grandi escono alla dimensione della
+// lista, cioe' 16 px. Per questo LargeImages si svuota quando coincide con
+// Images (dx.AgganciaImmagini o il DFM la assegnano). Da chiamare dopo
+// dx.AgganciaImmagini, nel costruttore del viewer.
+procedure IconeGrandiDaAzioni(BarManager: TdxBarManager);
+
 implementation
+
+procedure AggiornaAzioniPrimaDiMostrare(ActionList: TCustomActionList);
+var
+  indice: Integer;
+begin
+  if not assigned(ActionList) then
+    exit;
+
+  for indice := 0 to ActionList.ActionCount - 1 do
+    ActionList.Actions[indice].Update;
+end;
+
+procedure IconeGrandiDaAzioni(BarManager: TdxBarManager);
+var
+  indice: Integer;
+  Pulsante: TdxBarLargeButton;
+begin
+  if not assigned(BarManager) then
+    exit;
+
+  for indice := 0 to BarManager.ItemCount - 1 do
+    if BarManager.Items[indice] is TdxBarLargeButton then
+    begin
+      Pulsante := TdxBarLargeButton(BarManager.Items[indice]);
+      if (Pulsante.LargeImageIndex < 0) and (Pulsante.ImageIndex >= 0) then
+        Pulsante.LargeImageIndex := Pulsante.ImageIndex;
+    end;
+
+  // la stessa lista SVG come LargeImages forza le icone grandi a 16 px
+  if BarManager.ImageOptions.LargeImages = BarManager.ImageOptions.Images then
+    BarManager.ImageOptions.LargeImages := nil;
+end;
 
 { TzDocumentActionsBarHelper }
 

@@ -180,6 +180,14 @@ object zMap: TzMap
       Action = EditTools
       Category = 0
     end
+    object dxBarButton5: TdxBarButton
+      Action = actCopiaMapId
+      Category = 0
+    end
+    object dxBarButton6: TdxBarButton
+      Action = actProprietaZMap
+      Category = 0
+    end
   end
   object popMenu: TdxBarPopupMenu
     BarManager = dxBarManager
@@ -198,6 +206,15 @@ object zMap: TzMap
         BeginGroup = True
         Visible = True
         ItemName = 'dxBarButton4'
+      end
+      item
+        BeginGroup = True
+        Visible = True
+        ItemName = 'dxBarButton5'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButton6'
       end
       item
         BeginGroup = True
@@ -237,6 +254,17 @@ object zMap: TzMap
       ImageIndex = 514
       OnExecute = EditToolsExecute
       OnUpdate = EditToolsUpdate
+    end
+    object actCopiaMapId: TAction
+      Caption = 'Copia MapId'
+      ImageIndex = 61
+      OnExecute = actCopiaMapIdExecute
+    end
+    object actProprietaZMap: TAction
+      Caption = 'Propriet'#224' zMap...'
+      ImageIndex = 16
+      OnExecute = actProprietaZMapExecute
+      OnUpdate = actProprietaZMapUpdate
     end
   end
   object TimerVisible: TTimer

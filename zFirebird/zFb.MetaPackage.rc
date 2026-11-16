@@ -1,0 +1,3 @@
+// Script del package META installato da zFb.MetaPackage (TzFbMetaPackage.Install).
+// Si ricompila con brcc32 zFb.MetaPackage.rc quando cambia META-3.0.0.sql.
+ZFB_META_PACKAGE RCDATA "META-3.0.0.sql"

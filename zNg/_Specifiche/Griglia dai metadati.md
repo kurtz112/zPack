@@ -1,8 +1,8 @@
 ---
 area: Griglia dai metadati
 progetto: zNg
-aggiornato: 2026-11-03
-rilascio: OUT/20261030-specifiche-vive-dei-progetti/005
+aggiornato: 2026-11-12
+rilascio: OUT/20261112-pipa-pdf-e-scadenza-sessione/002
 ---
 
 # Griglia dai metadati
@@ -202,6 +202,12 @@ Dal tasto destro l'utente esporta in Excel, CSV o PDF quello che la griglia most
 - **Dato** una griglia del dataset con `caption = 'Corsi'`
 - **Quando** l'utente sceglie Esporta, Excel
 - **Allora** si scarica `Corsi.xlsx` con un foglio `Foglio 1`
+
+### Scenario: esportazione in PDF (dal 2026-11-12)
+- **Dato** una griglia del dataset con `caption = 'Corsi'`
+- **Quando** l'utente sceglie Esporta, PDF
+- **Allora** si scarica `Corsi.pdf`, con titolo del documento `Corsi`, lingua italiana e il titolo mostrato nella barra del lettore PDF al posto del nome del file (EN 301549, 10.2.4.2 e 10.3.1.1)
+- **E** il PDF non ha la struttura a tag, che jsPDF non sa scrivere: per chi usa un lettore di schermo le versioni accessibili equivalenti sono la griglia stessa e l'esportazione in Excel o CSV, e la dichiarazione di accessibilità lo dice
 
 ## ZNG-GRI-013 Disposizione delle colonne
 Spostamenti, larghezze e colonne nascoste dall'utente valgono fino al prossimo caricamento della pagina: la griglia non li ricorda da sola. La disposizione permanente sta nei metadati e la cambia solo chi progetta, con i comandi di ZNG-GRI-014, così tutti gli utenti vedono la stessa griglia.

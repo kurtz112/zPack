@@ -193,6 +193,9 @@
         <DCCReference Include="Test.OkCancel.pas"/>
         <DCCReference Include="Test.zProgressBox.pas"/>
         <DCCReference Include="Test.zDiagnostica.Log.pas"/>
+        <DCCReference Include="Test.zDocumentale.Firma.Scadenza.pas"/>
+        <DCCReference Include="Test.zCollection.NomiDoppi.pas"/>
+        <DCCReference Include="Test.Pdf.Timbro.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>
         </BuildConfiguration>

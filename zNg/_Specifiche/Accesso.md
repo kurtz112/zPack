@@ -1,8 +1,8 @@
 ---
 area: Accesso
 progetto: zNg
-aggiornato: 2026-10-30
-rilascio: OUT/20261028-libreria-angular-zng/016
+aggiornato: 2026-11-12
+rilascio: OUT/20261112-pipa-pdf-e-scadenza-sessione/002
 ---
 
 # Accesso
@@ -53,6 +53,13 @@ Il token di accesso si rinnova da solo due minuti prima della scadenza scritta n
 - **Dato** un token di accesso scaduto, o che scade fra meno di due minuti, conservato nella scheda
 - **Quando** l'applicazione si avvia
 - **Allora** il rinnovo parte subito
+
+### Scenario: sessione senza token di rinnovo (dal 2026-11-12)
+- **Dato** una sessione con il solo token di accesso (cittadino di Pipa, 60 minuti)
+- **Quando** si avvicina la scadenza
+- **Allora** non parte nessun rinnovo e la sessione resta aperta fino alla scadenza scritta nel token: prima il rinnovo tentato due minuti prima la chiudeva in anticipo e senza preavviso
+- **E** il preavviso di ZNG-ACC-015 offre di prolungarla
+- **E** alla scadenza la sessione si chiude come in ZNG-ACC-007, con `?reason=session_expired`
 
 ## ZNG-ACC-004 Un rinnovo alla volta
 Se più richieste hanno bisogno del rinnovo nello stesso momento, a zServer arriva una richiesta sola. Le altre aspettano il suo esito e lo ricevono, **anche quando è un fallimento**. Il motivo è doppio: zServer ruota il token di rinnovo a ogni uso e tratta un secondo uso dello stesso token come un furto (ZSRV-AUT-003); e una richiesta lasciata in attesa per sempre resterebbe nella cache dei metadati e bloccherebbe la pagina.
@@ -187,7 +194,7 @@ I dati dell'utente collegato si leggono dal token di accesso, senza chiederli a 
 - **Allora** li mostra, perché `U` è fra i ruoli che scrivono (`A`, `D`, `U`)
 
 ## ZNG-ACC-013 Configurazione per applicazione
-Percorsi e testi che cambiano da un'applicazione all'altra entrano con `fornisciConfigurazioneAccesso(...)` (token `ZZ_ACCESSO_CONFIG`). Senza configurazione valgono i predefiniti: login su `/login`, pagina iniziale `/`. zNg non importa niente dall'applicazione.
+Percorsi e testi che cambiano da un'applicazione all'altra entrano con `fornisciConfigurazioneAccesso(...)` (token `ZZ_ACCESSO_CONFIG`). Senza configurazione valgono i predefiniti: login su `/login`, pagina iniziale `/`, nessuna rotta di prolungamento (`percorsoProlungaSessione`, ZNG-ACC-015). zNg non importa niente dall'applicazione.
 
 Un'applicazione che ha bisogno di altri metodi di accesso estende `AuthService` e la fornisce al suo posto con `{ provide: AuthService, useExisting: <classe> }`: così guardie, intercettori e motore usano la stessa istanza. Oggi lo fa Agorà.
 
@@ -214,6 +221,28 @@ L'utente collegato cambia la propria password dal modulo `<zz-cambio-password />
 - **Dato** una nuova password più corta di 8 caratteri, uguale all'attuale o diversa dalla conferma
 - **Quando** l'utente conferma
 - **Allora** il modulo segnala il campo e zServer non viene chiamato
+
+## ZNG-ACC-015 Preavviso di scadenza della sessione (dal 2026-11-12)
+Una sessione che non si rinnova da sola non deve chiudersi senza avviso (WCAG 2.2.1 Regolazione dei tempi di esecuzione, EN 301549 9.2.2.1). `<zz-preavviso-sessione />` (`core/components/zz-preavviso-sessione`), messo una volta alla radice dell'applicazione, apre due minuti prima della scadenza una finestra modale con ruolo `alertdialog`, che i lettori di schermo annunciano: dice a che ora scade la sessione e offre "Resta collegato" ed "Esci". "Resta collegato" chiama `AuthService.prolungaSessione()`, cioè la rotta di `percorsoProlungaSessione` (Pipa: `/auth/prolunga-cittadino`, ZSRV-AUT-016). Con il token di rinnovo il preavviso non compare: la sessione si rinnova da sola (ZNG-ACC-003).
+
+### Scenario: prolungamento
+- **Dato** un cittadino collegato da 58 minuti
+- **Quando** compare il preavviso e sceglie "Resta collegato" (anche con Invio o con Esc)
+- **Allora** arriva un token nuovo di 60 minuti, la finestra si chiude e il fuoco torna dove stava
+- **E** il preavviso si riprogramma sulla nuova scadenza
+
+### Scenario: tastiera e lettore di schermo
+- **Dato** il preavviso aperto
+- **Allora** il fuoco è su "Resta collegato", resta dentro la finestra e la pagina sotto non si raggiunge
+- **E** il lettore di schermo legge titolo e testo con l'ora di scadenza; il conto alla rovescia è solo visivo
+
+### Scenario: prolungamento rifiutato
+- **Dato** zServer che rifiuta il prolungamento o non risponde
+- **Allora** nella finestra compare un messaggio annunciato (`role="alert"`) che invita a salvare il lavoro, e alla scadenza la sessione si chiude come in ZNG-ACC-007
+
+### Scenario: applicazione senza rotta di prolungamento
+- **Dato** `percorsoProlungaSessione` vuoto
+- **Allora** il preavviso compare lo stesso, senza "Resta collegato", e invita a salvare il lavoro
 
 ## Divergenze note
 

@@ -44,6 +44,12 @@ export interface ConfigurazioneAccesso {
   avvisoModaleSuScrittura: boolean;
   /** Righe dell'avviso quando la scrittura viola una chiave esterna (FOREIGN KEY di Firebird). */
   messaggioChiaveEsterna: string[];
+  /**
+   * Rotta di zServer, relativa a baseUrl e con la barra iniziale, che prolunga
+   * una sessione senza token di rinnovo (Pipa: '/auth/prolunga-cittadino').
+   * Vuota: il preavviso di scadenza avvisa soltanto, senza "Resta collegato".
+   */
+  percorsoProlungaSessione: string;
 }
 
 export const CONFIGURAZIONE_ACCESSO_PREDEFINITA: ConfigurazioneAccesso = {
@@ -53,6 +59,7 @@ export const CONFIGURAZIONE_ACCESSO_PREDEFINITA: ConfigurazioneAccesso = {
   nomeApplicazione: 'Applicazione',
   avvisoModaleSuScrittura: true,
   messaggioChiaveEsterna: ['Il dato è usato da altri dati e non si può eliminare.'],
+  percorsoProlungaSessione: '',
 };
 
 export const ZZ_ACCESSO_CONFIG = new InjectionToken<ConfigurazioneAccesso>('ZZ_ACCESSO_CONFIG', {

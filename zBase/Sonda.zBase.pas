@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-03
+// Ultima modifica: 2026-11-10
 // ---------------------------------------------------------------------------
 
 // ***************************************************************************
@@ -55,6 +55,18 @@
 //     testo: senza x il punto sta sul testo, a destra per le colonne allineate
 //     a destra), col doppio clic della vista se non lo e' (le viste in sola
 //     lettura), e la sonda lo fa da se'.
+//   - lookup: la tendina dei lookup DevExpress (TcxExtLookupComboBox,
+//     TcxLookupComboBox, TcxComboBox: tutti discendenti di
+//     TcxCustomDropDownEdit). Apre con DroppedDown, lo stesso metodo che il
+//     programma usa quando preme il pulsante della tendina
+//     (Tdx.LookupComboButtonClick); con via = f2 manda invece F2, che nel
+//     programma (TzControl.KeyDown) apre il dialogo di ricerca del lookup e
+//     non la tendina. Legge le righe della tendina aperta (colonne, chiave,
+//     testi) e ne sceglie una per valore (chiave o testo) o per numero: nel
+//     TcxExtLookupComboBox con un clic sulla riga del popup, come l'utente
+//     (il rilascio del pulsante chiude la tendina e assegna il valore);
+//     negli altri due chiude e assegna il valore con PostEditValue, come fa
+//     Tdx.LookupComboButtonClick.
 //   - clic su una scheda o su una colonna (ClicSpecialeSonda del nucleo):
 //     app_clic su un gruppo del layout, un TcxTabSheet o un TTabSheet senza
 //     coordinate attiva la scheda; su una colonna clicca la cella della riga
@@ -71,7 +83,7 @@ unit Sonda.zBase;
 
 interface
 
-// Registra filtro, colonna, skin, scheda e cella fra i comandi della sonda, il
+// Registra filtro, colonna, skin, scheda, cella e lookup fra i comandi della sonda, il
 // risolutore del menu contestuale delle griglie DevExpress e il clic su
 // schede e colonne.
 procedure RegistraComandiSondaZBase;
@@ -85,6 +97,7 @@ uses
   System.Variants,
   System.TypInfo,
   System.Rtti,
+  System.Math,
   System.DateUtils,
   System.JSON,
   System.Types,
@@ -97,6 +110,12 @@ uses
   Vcl.ComCtrls,
   cxEdit,
   cxHyperLinkEdit,
+  cxDropDownEdit,
+  cxTextEdit,
+  cxCustomData,
+  cxDBData,
+  cxDBLookupEdit,
+  cxDBExtLookupComboBox,
   cxFilter,
   cxPC,
   cxGrid,
@@ -1072,6 +1091,468 @@ begin
   Result := Risposta;
 end;
 
+// ----- tendine dei lookup -----------------------------------------------------
+
+const
+  RighePredefiniteTendina = 50;
+  RigheMassimeTendina = 2000;
+
+type
+  // GetLookupGridDataController e le funzioni DBLookupGrid sono protette: il
+  // popup dei lookup semplici (TcxLookupComboBox) lo si legge da qui
+  TProprietaLookupAccess = class(TcxCustomDBLookupEditProperties);
+  TEditorTestoAccess = class(TcxCustomTextEdit);
+  // CloseUp e' protetto
+  TEditorTendinaAccess = class(TcxCustomDropDownEdit);
+
+  TRigaTendina = record
+    // posizione nella vista del popup (TcxExtLookupComboBox), altrimenti il
+    // numero della riga da 0
+    Posizione: Integer;
+    Chiave: Variant;
+    Testi: TArray<string>;
+  end;
+
+  TElencoTendina = record
+    Colonne: TArray<string>;
+    Righe: TArray<TRigaTendina>;
+    // righe che la tendina contiene, anche oltre quelle lette
+    Totale: Integer;
+  end;
+
+function EditorTendina(Componente: TComponent): TcxCustomDropDownEdit;
+begin
+  if not (Componente is TcxCustomDropDownEdit) then
+    raise ESonda.CreateFmt('%s (%s) non ha una tendina: serve un editor DevExpress a tendina ' +
+      '(TcxExtLookupComboBox, TcxLookupComboBox, TcxComboBox).', [IndirizzoDi(Componente), Componente.ClassName]);
+  Result := TcxCustomDropDownEdit(Componente);
+end;
+
+function ChiaveTendina(Editor: TcxCustomDropDownEdit): string;
+begin
+  Result := '';
+  if (Editor.ActiveProperties <> nil) and IsPublishedProp(Editor.ActiveProperties, 'KeyFieldNames') then
+    Result := GetStrProp(Editor.ActiveProperties, 'KeyFieldNames');
+end;
+
+// Il primo campo di una chiave composta (A;B).
+function PrimoCampo(const Campi: string): string;
+begin
+  Result := Campi.Split([';', ','])[0].Trim;
+end;
+
+function VistaTendina(Editor: TcxCustomDropDownEdit): TcxGridTableView;
+begin
+  Result := nil;
+  if (Editor is TcxCustomExtLookupComboBox) and
+    (TcxCustomExtLookupComboBox(Editor).ActiveProperties.View is TcxGridTableView) then
+    Result := TcxGridTableView(TcxCustomExtLookupComboBox(Editor).ActiveProperties.View);
+end;
+
+procedure LeggiTendinaGriglia(Editor: TcxCustomDropDownEdit; Vista: TcxGridTableView; Massimo: Integer;
+  var Elenco: TElencoTendina);
+var
+  ColonnaChiave: TcxGridColumn;
+  Riga: TcxCustomGridRecord;
+  Indice, Colonna, Conta: Integer;
+  Voce: TRigaTendina;
+begin
+  ColonnaChiave := nil;
+  if Vista is TcxGridDBTableView then
+    ColonnaChiave := TcxGridDBTableView(Vista).GetColumnByFieldName(PrimoCampo(ChiaveTendina(Editor)));
+  SetLength(Elenco.Colonne, Vista.VisibleColumnCount);
+  for Colonna := 0 to Vista.VisibleColumnCount - 1 do
+    Elenco.Colonne[Colonna] := NomeColonna(Vista.VisibleColumns[Colonna]);
+  Elenco.Totale := Vista.ViewData.RowCount;
+  Conta := 0;
+  for Indice := 0 to Min(Vista.ViewData.RowCount, Massimo) - 1 do
+  begin
+    Riga := Vista.ViewData.Rows[Indice];
+    if not (Riga is TcxGridDataRow) then
+      Continue;
+    Voce.Posizione := Indice;
+    SetLength(Voce.Testi, Vista.VisibleColumnCount);
+    for Colonna := 0 to Vista.VisibleColumnCount - 1 do
+      Voce.Testi[Colonna] := Riga.DisplayTexts[Vista.VisibleColumns[Colonna].Index];
+    if ColonnaChiave <> nil then
+      Voce.Chiave := Riga.Values[ColonnaChiave.Index]
+    else
+      Voce.Chiave := Null;
+    SetLength(Elenco.Righe, Conta + 1);
+    Elenco.Righe[Conta] := Voce;
+    Inc(Conta);
+  end;
+end;
+
+// Il popup di un lookup semplice (TcxLookupComboBox) non ha una vista: le righe
+// stanno nel suo controllore dei dati, nell'ordine in cui la tendina le mostra.
+procedure LeggiTendinaDati(Editor: TcxCustomDropDownEdit; Massimo: Integer; var Elenco: TElencoTendina);
+var
+  Proprieta: TProprietaLookupAccess;
+  Controllore: TcxDBDataController;
+  ColonnaChiave, Indice, Colonna, PostoColonna: Integer;
+  Informazioni: TcxRowInfo;
+  Voce: TRigaTendina;
+begin
+  Proprieta := TProprietaLookupAccess(Editor.ActiveProperties);
+  Controllore := Proprieta.GetDBLookupGridDataController;
+  if Controllore = nil then
+    raise ESonda.CreateFmt('La tendina di %s non ha un elenco di righe da leggere.', [IndirizzoDi(Editor)]);
+  ColonnaChiave := Proprieta.GetDBLookupGridColumnIndexByFieldName(PrimoCampo(ChiaveTendina(Editor)));
+  SetLength(Elenco.Colonne, Proprieta.GetLookupGridColumnCount);
+  for Colonna := 0 to High(Elenco.Colonne) do
+    Elenco.Colonne[Colonna] := Proprieta.GetDBLookupGridColumnFieldName(Colonna);
+  Elenco.Totale := Controllore.GetRowCount;
+  SetLength(Elenco.Righe, Min(Controllore.GetRowCount, Massimo));
+  for Indice := 0 to High(Elenco.Righe) do
+  begin
+    Informazioni := Controllore.GetRowInfo(Indice);
+    Voce.Posizione := Indice;
+    SetLength(Voce.Testi, Length(Elenco.Colonne));
+    for Colonna := 0 to High(Elenco.Colonne) do
+    begin
+      // GetRowDisplayText vuole la colonna come parametro per riferimento
+      PostoColonna := Colonna;
+      Voce.Testi[Colonna] := Controllore.GetRowDisplayText(Informazioni, PostoColonna);
+    end;
+    if ColonnaChiave >= 0 then
+      Voce.Chiave := Controllore.GetRowValue(Informazioni, ColonnaChiave)
+    else
+      Voce.Chiave := Null;
+    Elenco.Righe[Indice] := Voce;
+  end;
+end;
+
+procedure LeggiTendinaElenco(Editor: TcxCustomComboBox; Massimo: Integer; var Elenco: TElencoTendina);
+var
+  Indice: Integer;
+  Voce: TRigaTendina;
+  Voci: TStrings;
+begin
+  Voci := Editor.ActiveProperties.Items;
+  SetLength(Elenco.Colonne, 1);
+  Elenco.Colonne[0] := 'testo';
+  Elenco.Totale := Voci.Count;
+  SetLength(Elenco.Righe, Min(Voci.Count, Massimo));
+  for Indice := 0 to High(Elenco.Righe) do
+  begin
+    Voce.Posizione := Indice;
+    SetLength(Voce.Testi, 1);
+    Voce.Testi[0] := Voci[Indice];
+    Voce.Chiave := Voci[Indice];
+    Elenco.Righe[Indice] := Voce;
+  end;
+end;
+
+// Le righe della tendina; vuota se non e' aperta (la vista e il dataset del
+// lookup si riempiono solo all'apertura).
+function LeggiTendina(Editor: TcxCustomDropDownEdit; Massimo: Integer): TElencoTendina;
+var
+  Vista: TcxGridTableView;
+begin
+  Result := Default (TElencoTendina);
+  if not Editor.DroppedDown then
+    Exit;
+  Vista := VistaTendina(Editor);
+  if Vista <> nil then
+    LeggiTendinaGriglia(Editor, Vista, Massimo, Result)
+  else if Editor is TcxCustomDBLookupEdit then
+    LeggiTendinaDati(Editor, Massimo, Result)
+  else if Editor is TcxCustomComboBox then
+    LeggiTendinaElenco(TcxCustomComboBox(Editor), Massimo, Result)
+  else
+    raise ESonda.CreateFmt('%s (%s): la sonda non sa leggere le righe di questa tendina.',
+      [IndirizzoDi(Editor), Editor.ClassName]);
+end;
+
+function TestoRiga(const Riga: TRigaTendina): string;
+begin
+  Result := string.Join(' | ', Riga.Testi);
+end;
+
+function DescriviTendina(Editor: TcxCustomDropDownEdit; Massimo: Integer): TJSONObject;
+var
+  Elenco: TElencoTendina;
+  Colonne, Righe: TJSONArray;
+  Voce: TJSONObject;
+  Colonna, Indice: Integer;
+begin
+  Result := TJSONObject.Create;
+  try
+    Result.AddPair('editor', IndirizzoDi(Editor));
+    Result.AddPair('classe', Editor.ClassName);
+    Result.AddPair('aperta', TJSONBool.Create(Editor.DroppedDown));
+    Result.AddPair('testo', TEditorTestoAccess(Editor).Text);
+    Result.AddPair('valore', VarToStr(Editor.EditValue));
+    Result.AddPair('abilitato', TJSONBool.Create(Editor.Enabled));
+    Result.AddPair('sola_lettura', TJSONBool.Create(Editor.ActiveProperties.ReadOnly));
+    if ChiaveTendina(Editor) <> '' then
+      Result.AddPair('campo_chiave', ChiaveTendina(Editor));
+    if not Editor.DroppedDown then
+      Exit;
+
+    Elenco := LeggiTendina(Editor, Massimo);
+    Colonne := TJSONArray.Create;
+    for Colonna := 0 to High(Elenco.Colonne) do
+      Colonne.Add(Elenco.Colonne[Colonna]);
+    Result.AddPair('colonne', Colonne);
+    Result.AddPair('righe_totali', TJSONNumber.Create(Elenco.Totale));
+    Righe := TJSONArray.Create;
+    for Indice := 0 to High(Elenco.Righe) do
+    begin
+      Voce := TJSONObject.Create;
+      // il numero conta da 1, come la riga di app_lookup
+      Voce.AddPair('riga', TJSONNumber.Create(Elenco.Righe[Indice].Posizione + 1));
+      Voce.AddPair('chiave', VarToStr(Elenco.Righe[Indice].Chiave));
+      Voce.AddPair('testo', TestoRiga(Elenco.Righe[Indice]));
+      Righe.AddElement(Voce);
+    end;
+    Result.AddPair('righe', Righe);
+    if Elenco.Totale > Length(Elenco.Righe) then
+      Result.AddPair('nota', Format('Lette %d righe su %d: righe porta il massimo.',
+        [Length(Elenco.Righe), Elenco.Totale]));
+  except
+    Result.Free;
+    raise;
+  end;
+end;
+
+// Il popup dei lookup DevExpress si chiude da solo, nello stesso istante in cui
+// si apre, se la finestra del programma non e' quella in primo piano di
+// Windows (provato su Gesty: con un'altra applicazione davanti DroppedDown
+// resta falso, con Gesty davanti la tendina si apre).
+function ProgrammaInPrimoPiano: Boolean;
+var
+  Davanti: HWND;
+  Processo: DWORD;
+begin
+  Davanti := GetForegroundWindow;
+  Processo := 0;
+  if Davanti <> 0 then
+    GetWindowThreadProcessId(Davanti, @Processo);
+  Result := Processo = GetCurrentProcessId;
+end;
+
+// Porta la form davanti a tutto, come se l'utente cliccasse sul programma.
+// Windows lo vieta a chi non ha il primo piano: si aggancia per un istante
+// l'input del thread che lo ha.
+procedure PortaInPrimoPiano(Form: TCustomForm);
+var
+  Davanti: HWND;
+  ThreadDavanti, ThreadNostro: DWORD;
+begin
+  if IsIconic(Application.Handle) then
+    ShowWindow(Application.Handle, SW_RESTORE);
+  Davanti := GetForegroundWindow;
+  ThreadNostro := GetCurrentThreadId;
+  ThreadDavanti := 0;
+  if Davanti <> 0 then
+    ThreadDavanti := GetWindowThreadProcessId(Davanti, nil);
+  if (ThreadDavanti <> 0) and (ThreadDavanti <> ThreadNostro) then
+    AttachThreadInput(ThreadNostro, ThreadDavanti, True);
+  try
+    SetForegroundWindow(GetParentForm(Form).Handle);
+    SetForegroundWindow(Application.MainFormHandle);
+  finally
+    if (ThreadDavanti <> 0) and (ThreadDavanti <> ThreadNostro) then
+      AttachThreadInput(ThreadNostro, ThreadDavanti, False);
+  end;
+end;
+
+procedure ApriTendina(Editor: TcxCustomDropDownEdit; PrimoPiano: Boolean);
+begin
+  if Editor.DroppedDown then
+    Exit;
+  if PrimoPiano and not ProgrammaInPrimoPiano then
+    PortaInPrimoPiano(GetParentForm(Editor));
+  if not Editor.HandleAllocated or not Editor.Showing then
+    raise ESonda.CreateFmt('L''editor %s non si vede: attiva prima la scheda o la form che lo contiene.',
+      [IndirizzoDi(Editor)]);
+  if not Editor.Enabled then
+    raise ESonda.CreateFmt('L''editor %s e'' disabilitato.', [IndirizzoDi(Editor)]);
+  // il fuoco secondo la VCL, come nel clic dell'utente sul pulsante
+  if Editor.CanFocus and not Editor.Focused then
+    Editor.SetFocus;
+  // Dopo una chiusura (CloseUp, scelta di una riga) il primo DroppedDown
+  // resta senza effetto finche' il programma non ha elaborato i messaggi che la
+  // chiusura ha accodato (provato: il tentativo dopo una scelta falliva, il
+  // successivo riusciva): si elaborano, e si riprova una volta.
+  Application.ProcessMessages;
+  Editor.DroppedDown := True;
+  if not Editor.DroppedDown then
+  begin
+    Application.ProcessMessages;
+    Editor.DroppedDown := True;
+  end;
+  if Editor.DroppedDown then
+    Exit;
+  if not ProgrammaInPrimoPiano then
+    raise ESonda.CreateFmt('La tendina di %s non resta aperta: il popup di DevExpress si chiude subito se il ' +
+      'programma non e'' la finestra in primo piano di Windows. Ripeti con primo_piano = vero (la sonda porta ' +
+      'il programma davanti: chi usa il computer lo vede e la tastiera passa al programma) o porta tu il ' +
+      'programma davanti.', [IndirizzoDi(Editor)]);
+  raise ESonda.CreateFmt('La tendina di %s non si e'' aperta: DroppedDown ha ricevuto True ma CanDropDown ' +
+    'o il programma (OnInitPopup) l''ha rifiutata. Succede con un campo di sola lettura, disabilitato o non ' +
+    'modificabile (sola lettura: %s).', [IndirizzoDi(Editor), BoolToStr(Editor.ActiveProperties.ReadOnly, True)]);
+end;
+
+// F2 sul lookup apre il dialogo di ricerca del programma (TzControl.KeyDown ->
+// ExecuteLookupDlg), non la tendina: il dialogo e' modale e arriva nella
+// risposta come dialogo.
+function ApriConF2(Editor: TcxCustomDropDownEdit): string;
+begin
+  if Editor.DroppedDown then
+    TEditorTendinaAccess(Editor).CloseUp(crCancel);
+  Result := 'F2: ' + TastiSuComponente(Editor, '', 'F2') + ' (dialogo di ricerca del lookup)';
+end;
+
+function ChiudiTendina(Editor: TcxCustomDropDownEdit): string;
+begin
+  if not Editor.DroppedDown then
+    Exit('la tendina era gia'' chiusa');
+  TEditorTendinaAccess(Editor).CloseUp(crCancel);
+  Result := 'tendina chiusa senza scegliere';
+end;
+
+// La riga cercata: numero da 1 (Riga > 0), oppure Valore come chiave, come
+// testo di una colonna o come testo intero della riga; per ultimo un testo che
+// compare in una sola riga.
+function TrovaRigaTendina(const Elenco: TElencoTendina; const Valore: string; Riga: Integer): Integer;
+var
+  Indice, Colonna, Trovate: Integer;
+  Cercato, Candidate: string;
+begin
+  if Riga > 0 then
+  begin
+    for Indice := 0 to High(Elenco.Righe) do
+      if Elenco.Righe[Indice].Posizione + 1 = Riga then
+        Exit(Indice);
+    raise ESonda.CreateFmt('La tendina ha %d righe: la riga %d non c''e'' (si conta da 1).',
+      [Elenco.Totale, Riga]);
+  end;
+  Cercato := Valore.Trim;
+  if Cercato = '' then
+    raise ESonda.Create('Indica valore (chiave o testo della riga) oppure riga (numero da 1).');
+
+  for Indice := 0 to High(Elenco.Righe) do
+    if SameText(VarToStr(Elenco.Righe[Indice].Chiave).Trim, Cercato) then
+      Exit(Indice);
+  for Indice := 0 to High(Elenco.Righe) do
+  begin
+    if SameText(TestoRiga(Elenco.Righe[Indice]).Trim, Cercato) then
+      Exit(Indice);
+    for Colonna := 0 to High(Elenco.Righe[Indice].Testi) do
+      if SameText(Elenco.Righe[Indice].Testi[Colonna].Trim, Cercato) then
+        Exit(Indice);
+  end;
+
+  Result := -1;
+  Trovate := 0;
+  Candidate := '';
+  for Indice := 0 to High(Elenco.Righe) do
+    if ContainsText(TestoRiga(Elenco.Righe[Indice]), Cercato) then
+    begin
+      if Trovate = 0 then
+        Result := Indice;
+      Inc(Trovate);
+      if Trovate <= 5 then
+        Candidate := Candidate + IfThen(Candidate <> '', '; ') + Format('%d "%s"',
+          [Elenco.Righe[Indice].Posizione + 1, TestoRiga(Elenco.Righe[Indice])]);
+    end;
+  if Trovate = 1 then
+    Exit;
+  if Trovate = 0 then
+    raise ESonda.CreateFmt('Nessuna riga della tendina corrisponde a "%s" (righe lette: %d su %d).',
+      [Valore, Length(Elenco.Righe), Elenco.Totale]);
+  raise ESonda.CreateFmt('"%s" corrisponde a piu'' righe: %s. Indica la riga per numero o un testo piu'' preciso.',
+    [Valore, Candidate]);
+end;
+
+function SceglieNellaTendina(Editor: TcxCustomDropDownEdit; const Valore: string; Riga: Integer;
+  PrimoPiano: Boolean): string;
+var
+  Elenco: TElencoTendina;
+  Indice: Integer;
+  Scelta: TRigaTendina;
+  Vista: TcxGridTableView;
+  Clic: TJSONObject;
+begin
+  ApriTendina(Editor, PrimoPiano);
+  Elenco := LeggiTendina(Editor, RigheMassimeTendina);
+  Indice := TrovaRigaTendina(Elenco, Valore, Riga);
+  Scelta := Elenco.Righe[Indice];
+
+  Vista := VistaTendina(Editor);
+  if Vista <> nil then
+  begin
+    // come l'utente: il pulsante scende e sale sulla riga del popup, e il
+    // rilascio chiude la tendina assegnando il valore
+    if Vista.VisibleColumnCount = 0 then
+      raise ESonda.CreateFmt('La vista della tendina di %s non ha colonne visibili: non c''e'' dove cliccare.',
+        [IndirizzoDi(Editor)]);
+    Clic := ClicSuCella(Vista, Vista.VisibleColumns[0], Scelta.Posizione, -1, -1, False, []);
+    Clic.Free;
+    if Editor.DroppedDown then
+      raise ESonda.CreateFmt('Il clic sulla riga %d non ha chiuso la tendina di %s: il popup non ha assegnato ' +
+        'il valore.', [Scelta.Posizione + 1, IndirizzoDi(Editor)]);
+  end
+  else
+  begin
+    // lookup semplice e combo: chiusa la tendina, il valore si assegna e si
+    // conferma come fa Tdx.LookupComboButtonClick (EditValue e PostEditValue)
+    TEditorTendinaAccess(Editor).CloseUp(crCancel);
+    if Editor is TcxCustomComboBox then
+      TcxCustomComboBox(Editor).ItemIndex := Scelta.Posizione
+    else
+      Editor.EditValue := Scelta.Chiave;
+    Editor.PostEditValue;
+  end;
+  Result := Format('riga %d scelta nella tendina di %s: "%s" (chiave %s)',
+    [Scelta.Posizione + 1, IndirizzoDi(Editor), TestoRiga(Scelta), VarToStr(Scelta.Chiave)]);
+end;
+
+function EseguiLookup(Argomenti: TJSONObject): TJSONValue;
+var
+  Editor: TcxCustomDropDownEdit;
+  Azione, Via: string;
+begin
+  Editor := EditorTendina(TrovaComponente(Argomenti.GetValue<string>('indirizzo', '')));
+  Azione := LowerCase(Argomenti.GetValue<string>('azione', 'apri').Trim);
+  Via := LowerCase(Argomenti.GetValue<string>('via', 'metodo').Trim);
+  if (Azione = 'apri') or (Azione = '') then
+  begin
+    if Via = 'f2' then
+      Result := TJSONString.Create(ApriConF2(Editor))
+    else if (Via = 'metodo') or (Via = '') then
+    begin
+      ApriTendina(Editor, Argomenti.GetValue<Boolean>('primo_piano', False));
+      Result := TJSONString.Create('tendina aperta con DroppedDown');
+    end
+    else
+      raise ESonda.CreateFmt('Via "%s" sconosciuta: metodo (DroppedDown) o f2 (dialogo di ricerca).', [Via]);
+  end
+  else if Azione = 'elenco' then
+  begin
+    if not Editor.DroppedDown then
+      raise ESonda.CreateFmt('La tendina di %s e'' chiusa: aprila con azione apri.', [IndirizzoDi(Editor)]);
+    Result := TJSONString.Create('righe della tendina aperta')
+  end
+  else if Azione = 'scegli' then
+    Result := TJSONString.Create(SceglieNellaTendina(Editor, Argomenti.GetValue<string>('valore', ''),
+      Argomenti.GetValue<Integer>('riga', 0), Argomenti.GetValue<Boolean>('primo_piano', False)))
+  else if Azione = 'chiudi' then
+    Result := TJSONString.Create(ChiudiTendina(Editor))
+  else
+    raise ESonda.CreateFmt('Azione "%s" sconosciuta: apri, elenco, scegli, chiudi.', [Azione]);
+end;
+
+// Lo stato dell'editor dopo l'azione, con le righe se la tendina e' aperta.
+function EsitoLookup(Argomenti: TJSONObject): TJSONValue;
+begin
+  Result := DescriviTendina(EditorTendina(TrovaComponente(Argomenti.GetValue<string>('indirizzo', ''))),
+    Min(RigheMassimeTendina, Max(1, Argomenti.GetValue<Integer>('righe', RighePredefiniteTendina))));
+end;
+
 // app_clic su una scheda senza coordinate la attiva; su una colonna clicca la
 // cella della riga attiva.
 function ClicSpeciale(Componente: TComponent; X, Y: Integer; Doppio: Boolean;
@@ -1108,6 +1589,7 @@ begin
   RegistraComandoSonda(ComandoSkin, EseguiSkin, EsitoSkin);
   RegistraComandoSonda(ComandoScheda, EseguiScheda);
   RegistraComandoSonda(ComandoCella, EseguiCella, EsitoCella);
+  RegistraComandoSonda(ComandoLookup, EseguiLookup, EsitoLookup);
 end;
 
 end.

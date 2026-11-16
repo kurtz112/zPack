@@ -218,6 +218,8 @@ type
 
     function ShowModal: Integer; override;
 
+    // esportazione accessibile del corpo del messaggio: titolo dall'oggetto, una sola scrittura
+    procedure EsportaPdfAccessibile(const FileNamePdf: string; Options: TdxPSPDFReportExportOptions);
     procedure ExportPDF(const FileNamePdf: String);
 
     property FileName: string read FFileName;
@@ -235,6 +237,8 @@ function ViewFileMail(const FileName: String; SMTPServerParams: TSMTPServerParam
 implementation
 
 uses
+  Pdf.Accessibile,
+  Pdf.Accessibile.RichEdit,
   Winapi.ShellAPI,
   System.IOUtils,
   System.DateUtils,
@@ -431,6 +435,27 @@ begin
   UpdateZoom;
 end;
 
+procedure TzViewerMailForm.EsportaPdfAccessibile(const FileNamePdf: string; Options: TdxPSPDFReportExportOptions);
+var
+  Opzioni: TPdfOpzioniAccessibilita;
+  Esito: TPdfEsitoAccessibilita;
+  Contenuto: TBytes;
+begin
+  Opzioni := TPdfOpzioniAccessibilita.Predefinite;
+  // titolo del documento: l'oggetto del messaggio, altrimenti il nome del file
+  Opzioni.Titolo := Trim(VarToStr(edOggetto.EditValue));
+  if Opzioni.Titolo.IsEmpty then
+    Opzioni.Titolo := TPath.GetFileNameWithoutExtension(FileNamePdf);
+  Contenuto := TPdfDocumentoRichEdit.Esporta(dxRichEditControl.Document, RichEditPrinterLink, Options, Opzioni, Esito);
+
+  if not Esito.Corretto then
+    SiMain.LogWarning('PDF non accessibile: ' + FileNamePdf + ' - ' + string.Join('; ', Esito.Avvisi));
+  if Length(Contenuto) = 0 then
+    raise Exception.Create('Esportazione PDF del messaggio non riuscita');
+
+  TFile.WriteAllBytes(FileNamePdf, Contenuto);
+end;
+
 procedure TzViewerMailForm.ExportPDF(const FileNamePdf: String);
 var
   Options: TdxPSPDFReportExportOptions;
@@ -486,9 +511,13 @@ begin
     Options.UseCIDFonts := PdfFontEmbedding = zfeSubset;
     Options.UseJPEGCompression := True;
 
+    // PDF accessibile (PDF/UA-1, Pdf.Accessibile.RichEdit) come per i documenti Word:
+    // esportazione in memoria, correzione, una sola scrittura. Il ponte forza EmbedFonts
+    // e UseCIDFonts, qualunque sia la scelta del dialogo: senza la mappa ToUnicode il
+    // PDF non e' accessibile
     StartWait('Attendere...', True);
     try
-      Printer.ExportToPDF(PdfFileName, false, Options);
+      EsportaPdfAccessibile(PdfFileName, Options);
     finally
       StopWait;
     end;

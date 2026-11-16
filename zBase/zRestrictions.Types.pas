@@ -106,7 +106,7 @@ begin
       Result := ccCube;
     'P':
       Result := ccFilePdf;
-    'G':
+    'M':
       Result := ccGisMap;
   end;
 end;
@@ -131,7 +131,7 @@ begin
     ccFilePdf:
       Result := 'P';
     ccGisMap:
-      Result := 'G';
+      Result := 'M';
   end;
 end;
 

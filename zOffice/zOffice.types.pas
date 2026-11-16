@@ -52,6 +52,22 @@ type
     class function FromString(const s: String): TzPdfFontEmbedding; static;
   end;
 
+  // Metadati comuni dei PDF prodotti da zOffice (FastReport, Word, Excel).
+  // Li valorizza l'applicazione, per esempio quando cambia l'ente di lavoro:
+  // l'autore di un documento e' l'ente che lo emette, mai l'operatore che lo
+  // stampa, perche' i metadati viaggiano col PDF fino al destinatario.
+  TzPdfMetadati = record
+  strict private
+    class var FAutore: string;
+    class var FApplicazione: string;
+    class function GetApplicazione: string; static;
+  public
+    // ente titolare dei documenti; vuoto = PDF senza autore
+    class property Autore: string read FAutore write FAutore;
+    // programma che produce il PDF (Creator e Producer); vuoto = nome dell'eseguibile
+    class property Applicazione: string read GetApplicazione write FApplicazione;
+  end;
+
   TzOfficeVariable = record
   private
     function Separator: char;
@@ -313,6 +329,16 @@ implementation
 
 uses
   System.Variants;
+
+// TzPdfMetadati
+
+class function TzPdfMetadati.GetApplicazione: string;
+begin
+  result := FApplicazione;
+
+  if result.IsEmpty then
+    result := ChangeFileExt(ExtractFileName(ParamStr(0)), '');
+end;
 
 { TzPdfFontEmbeddingHelper }
 

@@ -288,7 +288,7 @@ procedure TzDfmLayoutArranger.BuildDataSetIndex;
       IndexCtrls(ds.DbCharts);
       IndexCtrls(ds.DbSchedulers);
       IndexCtrls(ds.DbFiles);
-      IndexCtrls(ds.GisMaps);
+      IndexCtrls(ds.zMaps);
 
       // fallback per-dataset: prima view del dataset
       if (ds.DbViews.Count > 0) and (not FDsToItem.ContainsKey(ds.Name)) then

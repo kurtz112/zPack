@@ -85,7 +85,13 @@ uses
   // pulsanti Ok e Annulla e barra di avanzamento di zCommon (rilascio 021)
   Test.OkCancel in 'Test.OkCancel.pas',
   Test.zProgressBox in 'Test.zProgressBox.pas',
-  Test.zDiagnostica.Log in 'Test.zDiagnostica.Log.pas';
+  Test.zDiagnostica.Log in 'Test.zDiagnostica.Log.pas',
+  // scadenza della busta di firma legata all'inizio dell'incarico (Mantis #341)
+  Test.zDocumentale.Firma.Scadenza in 'Test.zDocumentale.Firma.Scadenza.pas',
+  // nomi doppi nel dizionario LZ: indice per nome, ValidateName, Patcher, verificatore
+  Test.zCollection.NomiDoppi in 'Test.zCollection.NomiDoppi.pas',
+  // timbro di protocollo sul PDF (ZOFF-TIM), lettura rigorosa e scrittore incrementale di Pdf.Oggetti
+  Test.Pdf.Timbro in 'Test.Pdf.Timbro.pas';
 
 var
   Runner: ITestRunner;

@@ -308,15 +308,39 @@ begin
   if assigned(oldLookup) then
     if InputQuery('Nuovo Lookup', 'Nuovo Lookup', newName) then
     begin
-      newLookup := base.zLookups.Add;
-      newLookup.Assign(oldLookup);
+      // ZC 12.11.2026: il nome nuovo non deve esistere gia' (le collection
+      // del dizionario rifiutano i nomi doppi). Add e Assign passano da un
+      // nome doppio temporaneo, perche' Assign ricopia il nome della voce di
+      // partenza: il controllo si sospende solo li', la rinomina e' controllata.
+      newName := Trim(newName);
+      if newName.IsEmpty then
+        exit;
+
+      if (base.zLookups.IndexOf(newName) <> -1) or (base.zDataSets.IndexOf(newName) <> -1) or (base.zDbCards.IndexOf(newName) <> -1) or (base.zDbViews.IndexOf(newName) <> -1) then
+      begin
+        ConfirmOk('Il nome "' + newName + '" e'' gia'' usato da un lookup, un dataset, una scheda o una vista.', mtWarning);
+        exit;
+      end;
+
+      base.zLookups.DisableValidateName;
+      try
+        newLookup := base.zLookups.Add;
+        newLookup.Assign(oldLookup);
+      finally
+        base.zLookups.EnableValidateName;
+      end;
       newLookup.Name := newName;
       //
       // DataSet_Obj
       if assigned(oldLookup.DataSet_Obj) then
       begin
-        DataSet_Obj := base.zDataSets.Add;
-        DataSet_Obj.Assign(oldLookup.DataSet_Obj);
+        base.zDataSets.DisableValidateName;
+        try
+          DataSet_Obj := base.zDataSets.Add;
+          DataSet_Obj.Assign(oldLookup.DataSet_Obj);
+        finally
+          base.zDataSets.EnableValidateName;
+        end;
         DataSet_Obj.Name := newName;
         newLookup.DataSet_Obj := DataSet_Obj; // assegna anche il nome
       end
@@ -326,8 +350,13 @@ begin
       // DbCard_Obj
       if assigned(oldLookup.DbCard_Obj) then
       begin
-        DbCard_Obj := base.zDbCards.Add;
-        DbCard_Obj.Assign(oldLookup.DbCard_Obj);
+        base.zDbCards.DisableValidateName;
+        try
+          DbCard_Obj := base.zDbCards.Add;
+          DbCard_Obj.Assign(oldLookup.DbCard_Obj);
+        finally
+          base.zDbCards.EnableValidateName;
+        end;
         DbCard_Obj.Name := newName;
         DbCard_Obj.DataSet := newName;
         newLookup.DbCard_Obj := DbCard_Obj;
@@ -338,8 +367,13 @@ begin
       // DbView_Obj
       if assigned(oldLookup.DbView_Obj) then
       begin
-        DbView_Obj := base.zDbViews.Add;
-        DbView_Obj.Assign(oldLookup.DbView_Obj);
+        base.zDbViews.DisableValidateName;
+        try
+          DbView_Obj := base.zDbViews.Add;
+          DbView_Obj.Assign(oldLookup.DbView_Obj);
+        finally
+          base.zDbViews.EnableValidateName;
+        end;
         DbView_Obj.Name := newName;
         DbView_Obj.DataSet := newName;
         newLookup.DbView_Obj := DbView_Obj;

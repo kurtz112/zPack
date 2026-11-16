@@ -134,13 +134,34 @@ begin
     TWorkingMonitor.CenterForm(Form, Monitor);
 end;
 
-procedure RimettiSchermataDiAvvio(const Nascosta: TSchermataNascosta);
+// Il monitor su cui la finestra sta alla chiusura, letto prima di
+// distruggerla: Left e Top restano validi anche a finestra nascosta.
+// mdNearest: a cavallo di due monitor vince quello che ne contiene di piu'.
+function MonitorDellaFinestra(Form: TForm): TMonitor;
+begin
+  result := nil;
+  if assigned(Form) and (Form.WindowState <> wsMinimized) then
+    result := Screen.MonitorFromRect(Form.BoundsRect, mdNearest);
+end;
+
+// 2026-11-10: se l'utente ha portato la finestra di accesso su un altro
+// monitor, la schermata ricompare li' (MonitorAccesso) e quello diventa il
+// monitor di lavoro di questo avvio, su cui si apre la finestra principale
+// (TWorkingMonitor.CenterForm nel FormCreate). Prima la schermata tornava
+// sul monitor di partenza e la finestra principale la seguiva.
+// Solo quando la schermata era a video: senza schermata la finestra di
+// accesso non e' stata centrata da qui, e il monitor di lavoro resta una
+// scelta del programma (vedi CentraSulMonitor).
+procedure RimettiSchermataDiAvvio(const Nascosta: TSchermataNascosta; MonitorAccesso: TMonitor);
 begin
   case Nascosta of
     snSmartSplash:
-      // Ricalcola la posizione sulla larghezza corrente: senza, dopo una
-      // comparsa su un monitor al 150% la schermata tornava scentrata
-      TSmartSplashForm.Resume(true);
+      begin
+        TWorkingMonitor.UseMonitor(MonitorAccesso);
+        // Ricalcola la posizione sulla larghezza corrente: senza, dopo una
+        // comparsa su un monitor al 150% la schermata tornava scentrata
+        TSmartSplashForm.Resume(true, MonitorAccesso);
+      end;
   end;
 end;
 
@@ -149,7 +170,9 @@ var
   zSecurityLoginForm: TzSecurityLoginForm;
   SchermataDiAvvio: TSchermataNascosta;
   MonitorSchermataDiAvvio: TMonitor;
+  MonitorAccesso: TMonitor;
 begin
+  MonitorAccesso := nil;
   SchermataDiAvvio := NascondiSchermataDiAvvio(MonitorSchermataDiAvvio);
   try
     zSecurityLoginForm := TzSecurityLoginForm.Create(nil);
@@ -162,14 +185,17 @@ begin
       zSecurityLoginForm.CheckUserFunc := CheckUserFunc;
 
       result := zSecurityLoginForm.Login(UserName, Connection);
+      // L'utente puo' averla spostata su un altro monitor
+      MonitorAccesso := MonitorDellaFinestra(zSecurityLoginForm);
     finally
       FreeAndNil(zSecurityLoginForm);
     end;
   finally
     // Anche se il login fallisce: l'applicazione o prosegue, e allora la
     // schermata serve ancora, o si chiude, e allora non da' fastidio a
-    // nessuno.
-    RimettiSchermataDiAvvio(SchermataDiAvvio);
+    // nessuno. Con un'eccezione MonitorAccesso resta nil e la schermata
+    // torna dov'era.
+    RimettiSchermataDiAvvio(SchermataDiAvvio, MonitorAccesso);
   end;
 end;
 
@@ -178,7 +204,9 @@ var
   zSecurityLoginForm: TzSecurityLoginForm;
   SchermataDiAvvio: TSchermataNascosta;
   MonitorSchermataDiAvvio: TMonitor;
+  MonitorAccesso: TMonitor;
 begin
+  MonitorAccesso := nil;
   // Stessa ragione di zSecurityDoLogin: anche questa finestra finirebbe sotto
   // la schermata di avvio, nel caso -- raro ma possibile -- di un blocco
   // chiesto mentre l'applicazione sta ancora partendo.
@@ -189,11 +217,12 @@ begin
       CentraSulMonitor(zSecurityLoginForm, MonitorSchermataDiAvvio);
       zSecurityLoginForm.zSecurity := zSecurity;
       result := zSecurityLoginForm.UnLock;
+      MonitorAccesso := MonitorDellaFinestra(zSecurityLoginForm);
     finally
       FreeAndNil(zSecurityLoginForm);
     end;
   finally
-    RimettiSchermataDiAvvio(SchermataDiAvvio);
+    RimettiSchermataDiAvvio(SchermataDiAvvio, MonitorAccesso);
   end;
 end;
 

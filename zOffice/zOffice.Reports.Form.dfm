@@ -154,7 +154,6 @@ object zReportsForm: TzReportsForm
     Categories.Visibles = (
       True)
     ImageOptions.Images = dx.Immagini
-    ImageOptions.LargeImages = dx.Immagini
     ImageOptions.LargeIcons = True
     ImageOptions.UseLargeImagesForLargeIcons = True
     NotDocking = [dsNone, dsLeft, dsTop, dsRight, dsBottom]
@@ -195,7 +194,7 @@ object zReportsForm: TzReportsForm
         item
           BeginGroup = True
           Visible = True
-          ItemName = 'dxBarSubItemSistema'
+          ItemName = 'dxBarLargeButtonSistema'
         end
         item
           UserDefine = [udPaintStyle]
@@ -210,10 +209,25 @@ object zReportsForm: TzReportsForm
       Visible = True
       WholeRow = True
     end
-    object dxBarButtonAnteprima: TdxBarButton
+    object dxBarButtonAnteprima: TdxBarLargeButton
       Action = Anteprima
       Category = 0
-      ImageIndex = 293
+      LargeImageIndex = 169
+      SyncImageIndex = False
+      ImageIndex = 169
+    end
+    object dxBarLargeButtonSistema: TdxBarLargeButton
+      Align = iaRight
+      Caption = 'Sistema'
+      Category = 0
+      Hint = 'Sistema'
+      Visible = ivAlways
+      ButtonStyle = bsDropDown
+      DropDownMenu = popSistema
+      OnClick = dxBarLargeButtonSistemaClick
+      LargeImageIndex = 512
+      SyncImageIndex = False
+      ImageIndex = 512
     end
     object dxBarButtonChiudi: TdxBarButton
       Action = Chiudi
@@ -396,6 +410,14 @@ object zReportsForm: TzReportsForm
     UseOwnFont = False
     OnPopup = popActionsPopup
     Left = 200
+    Top = 136
+    PixelsPerInch = 96
+  end
+  object popSistema: TdxBarPopupMenu
+    BarManager = dxBarManager
+    ItemLinks = <>
+    UseOwnFont = False
+    Left = 280
     Top = 136
     PixelsPerInch = 96
   end

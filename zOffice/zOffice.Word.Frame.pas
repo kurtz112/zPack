@@ -225,7 +225,7 @@ implementation
 
 uses
   Winapi.ShellAPI, dxRichEdit.View.PrintLayout, zDX, zBaseLib, zOffice.utils,
-  zOffice, System.IOUtils;
+  zOffice, System.IOUtils, Pdf.Accessibile, Pdf.Accessibile.RichEdit;
 
 {$R *.dfm}
 
@@ -259,9 +259,15 @@ begin
   CreaAzioniDiStampa;
 end;
 
+// PDF accessibile (PDF/UA-1, Pdf.Accessibile.RichEdit): esportazione in memoria,
+// correzione con i ruoli del documento, una sola scrittura del file. Titolo del PDF:
+// il nome del documento. Se la correzione non riesce il file e' il PDF d'origine
 function TzViewerWordFrame.GeneraPdf(const DestPath: string): boolean;
 var
   Options: TdxPSPDFReportExportOptions;
+  Opzioni: TPdfOpzioniAccessibilita;
+  Esito: TPdfEsitoAccessibilita;
+  Contenuto: TBytes;
 begin
   result := False;
   if DestPath = '' then
@@ -272,12 +278,26 @@ begin
   end;
   Options := TdxPSPDFReportExportOptions.Create;
   try
+    // l'ente che emette il documento, mai l'operatore (TzPdfMetadati)
+    Options.Author := TzPdfMetadati.Autore;
+    Options.Creator := TzPdfMetadati.Applicazione;
     Options.CompressStreams := True;
     Options.DefaultFileName := DestPath;
     Options.OpenDocumentAfterExport := False;
+    // EmbedFonts e UseCIDFonts (prima non impostato) li forza anche l'esportazione accessibile
     Options.EmbedFonts := True;
+    Options.UseCIDFonts := True;
     Options.UseJPEGCompression := True;
-    ComponentPrinter.ExportToPDF(DestPath, False, Options);
+
+    // la prima chiamata crea il TdxComponentPrinter e il collegamento di stampa
+    ComponentPrinter;
+    Opzioni := TPdfOpzioniAccessibilita.Predefinite;
+    Opzioni.Titolo := TPath.GetFileNameWithoutExtension(FFileName);
+    Contenuto := TPdfDocumentoRichEdit.Esporta(dxRichEditControl.Document, FComponentPrinterLink, Options, Opzioni, Esito);
+    if not Esito.Corretto then
+      SiMain.LogWarning('PDF non accessibile: ' + DestPath + ' - ' + string.Join('; ', Esito.Avvisi));
+    if Length(Contenuto) > 0 then
+      TFile.WriteAllBytes(DestPath, Contenuto);
     result := TFile.Exists(DestPath);
   finally
     FreeAndNil(Options);

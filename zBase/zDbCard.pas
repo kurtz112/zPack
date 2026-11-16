@@ -151,6 +151,8 @@ type
     FGroupExpandButton: boolean;
     FGroupExpanded: boolean;
     FImageName: string;
+    // Ultimo nome accessibile dato all'editor da ApplicaNomeAccessibile.
+    FNomeAccessibile: string;
     FLookupIgnoreFieldReadOnly: boolean;
     FReadOnly: boolean;
     FRequired: boolean;
@@ -196,6 +198,7 @@ type
     procedure DestroyControls;
 
     procedure SetDisplayLabel(const Value: string);
+    procedure ApplicaNomeAccessibile;
     procedure SetFieldReadOnly(const Value: boolean);
     procedure SetFieldRequired(const Value: boolean);
     procedure SetReadOnly(const Value: boolean);
@@ -1275,6 +1278,10 @@ begin
 
     InitControlProperties;
 
+    // Nome per i lettori di schermo: l'editor nasce dopo l'assegnazione
+    // della didascalia, quindi il nome va dato anche qui.
+    ApplicaNomeAccessibile;
+
     InternalSetEditability;
 
     // B8: il ramo ctCheckGroupBox che impostava caption/StyleController sul
@@ -2173,6 +2180,45 @@ begin
     dxItem := Controls.Card.FindGeneratedItem(Name);
     if Assigned(dxItem) then
       dxItem.CaptionOptions.Text := Caption;
+  end;
+
+  ApplicaNomeAccessibile;
+end;
+
+// Nome accessibile dell'editor (UI Automation di DevExpress): e' quello che
+// Narrator o NVDA leggono quando il campo prende il fuoco. Un editor di testo
+// non ha una Caption propria e la didascalia sta sul TdxLayoutItem o sulla
+// cxLabel accanto, che UI Automation non collega all'editor: senza questo il
+// lettore di schermo direbbe solo "modifica" senza dire quale campo. Si usa la
+// stessa didascalia mostrata a video (override del cliente compreso), senza
+// il segno & delle scorciatoie. Con UI Automation spenta il valore resta
+// inerte, quindi si assegna sempre. Un nome messo a mano (non vuoto e diverso
+// dall'ultimo assegnato qui) non si tocca.
+procedure TzControl.ApplicaNomeAccessibile;
+var
+  Didascalia: string;
+  Automazione: TdxAutomationElementSettings;
+begin
+  if not Assigned(FcxCustomEdit) then
+    Exit;
+
+  Didascalia := '';
+  if Assigned(Controls) and Assigned(Controls.Card) and Assigned(Controls.Card.zDataSet) then
+    Didascalia := Overrides.CaptionCard(Controls.Card.zDataSet.IdDataSet, Name);
+  if Didascalia.IsEmpty then
+    Didascalia := FDisplayLabel;
+  Didascalia := StripHotkey(Didascalia).Trim;
+  if Didascalia.IsEmpty then
+    Exit;
+
+  Automazione := FcxCustomEdit.ActiveProperties.Automation;
+  if not Assigned(Automazione) then
+    Exit;
+
+  if Automazione.Name.IsEmpty or SameText(Automazione.Name, FNomeAccessibile) then
+  begin
+    Automazione.Name := Didascalia;
+    FNomeAccessibile := Didascalia;
   end;
 end;
 

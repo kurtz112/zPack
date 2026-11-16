@@ -189,7 +189,8 @@ type
     FJournal: TObjectList<TUndoEntry>;
     procedure AddUndo(const Kind: TUndoKind; Item: TCollectionItem; const Snapshot: string; Owner: TCollection; const Position: Integer);
     function ResolveCollection(Operation: TzPatchOperation): TzCustomCollection;
-    function FindTarget(Operation: TzPatchOperation; out Target: TCollectionItem; out Missing: string): Boolean;
+    // ZC 12.11.2026: Ambiguous non vuoto se un nome del percorso indica piu' voci
+    function FindTarget(Operation: TzPatchOperation; out Target: TCollectionItem; out Missing: string; out Ambiguous: string): Boolean;
     procedure RunModify(Operation: TzPatchOperation);
     procedure RunAdd(Operation: TzPatchOperation);
     procedure RunDelete(Operation: TzPatchOperation);
@@ -493,6 +494,30 @@ begin
       Exit(Collection.Items[i]);
 end;
 
+// ZC 12.11.2026: vero se piu' di una voce ha quel nome (senza distinzione di
+// maiuscole). Su un nome doppio FindItemByName trova la prima in memoria, che
+// in una collection ordinata cambia a ogni riordino: una "modifica" non sa
+// quale voce tocca.
+function NameIsDuplicated(Collection: TCollection; const Name: string): Boolean;
+var
+  i: Integer;
+  Found: Integer;
+begin
+  Result := False;
+
+  if Name = '' then
+    Exit;
+
+  Found := 0;
+  for i := 0 to Collection.Count - 1 do
+    if AnsiCompareText(ItemName(Collection.Items[i]), Name) = 0 then
+    begin
+      Inc(Found);
+      if Found > 1 then
+        Exit(True);
+    end;
+end;
+
 function NestedCollection(Instance: TPersistent; const PropertyName: string): TCollection;
 var
   Nested: TObject;
@@ -667,22 +692,28 @@ begin
   Operation.FCollection := Result;
 end;
 
-function TPatchRun.FindTarget(Operation: TzPatchOperation; out Target: TCollectionItem; out Missing: string): Boolean;
+function TPatchRun.FindTarget(Operation: TzPatchOperation; out Target: TCollectionItem; out Missing: string; out Ambiguous: string): Boolean;
 var
   Current: TCollectionItem;
+  Collection: TCollection;
   Segment: string;
   PropertyName: string;
   ChildName: string;
 begin
   Target := nil;
   Missing := '';
+  Ambiguous := '';
 
-  Current := FindItemByName(ResolveCollection(Operation), Operation.FItemName);
+  Collection := ResolveCollection(Operation);
+  Current := FindItemByName(Collection, Operation.FItemName);
   if Current = nil then
   begin
     Missing := Format('item "%s" non trovato in %s', [Operation.FItemName, Operation.FCollectionName]);
     Exit(False);
   end;
+
+  if NameIsDuplicated(Collection, Operation.FItemName) then
+    Ambiguous := Format('il nome "%s" indica piu'' voci in %s', [Operation.FItemName, Operation.FCollectionName]);
 
   for Segment in SplitPath(Operation.FPath) do
   begin
@@ -691,7 +722,10 @@ begin
     if ChildName = '' then
       raise EzCollectionPatchError.CreateFmt('Percorso "%s": il segmento "%s" deve indicare l''item fra parentesi quadre.', [Operation.FPath, Segment]);
 
-    Current := FindItemByName(NestedCollection(Current, PropertyName), ChildName);
+    Collection := NestedCollection(Current, PropertyName);
+    Current := FindItemByName(Collection, ChildName);
+    if (Current <> nil) and (Ambiguous = '') and NameIsDuplicated(Collection, ChildName) then
+      Ambiguous := Format('il nome "%s" indica piu'' voci in %s', [ChildName, PropertyName]);
     if Current = nil then
     begin
       Missing := Format('item "%s" non trovato in %s', [ChildName, PropertyName]);
@@ -707,14 +741,23 @@ procedure TPatchRun.RunModify(Operation: TzPatchOperation);
 var
   Target: TCollectionItem;
   Missing: string;
+  Ambiguous: string;
   Current: TJSONObject;
   Previous: TJSONObject;
   Pair: TJSONPair;
   CurrentValue: TJSONValue;
 begin
-  if not FindTarget(Operation, Target, Missing) then
+  if not FindTarget(Operation, Target, Missing, Ambiguous) then
   begin
     Conflict(Operation, Missing);
+    Exit;
+  end;
+
+  // ZC 12.11.2026: su un nome doppio la modifica toccherebbe una voce a caso;
+  // si sana prima con due "elimina" e un "aggiungi"
+  if Ambiguous <> '' then
+  begin
+    Conflict(Operation, Ambiguous + ': la modifica non sa quale voce toccare; eliminare le voci doppie e aggiungere quella giusta');
     Exit;
   end;
 
@@ -852,9 +895,12 @@ procedure TPatchRun.RunDelete(Operation: TzPatchOperation);
 var
   Target: TCollectionItem;
   Missing: string;
+  Ambiguous: string;
   Current: TJSONObject;
 begin
-  if not FindTarget(Operation, Target, Missing) then
+  // ZC 12.11.2026: l'eliminazione resta ammessa anche su un nome doppio
+  // (Ambiguous ignorato): e' il modo di sanare il dizionario
+  if not FindTarget(Operation, Target, Missing, Ambiguous) then
   begin
     Operation.FOutcome := poGiaPresente;
     Operation.FMessage := Missing + ': già assente';

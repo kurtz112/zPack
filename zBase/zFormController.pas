@@ -28,6 +28,7 @@ uses
   zDbChart,
   zDbScheduler,
   zFileViewer,
+  zMap,
   zTreeMenu,
   zOffice.MultiViewer,
   zLayoutMaintenance,
@@ -125,7 +126,9 @@ type
     function CreateFileViewer(zFbDataSet: TzFbDataSet; pdf: TzDiagramDataSet.TDbFile): TzFileViewer;
     function CreateViewerFrame(zFbDataSet: TzFbDataSet; pdf: TzDiagramDataSet.TDbFile): TzMultiViewer;
 
-    // function CreateTatukMap(zFbDataSet: TzFbDataSet; map: TzDiagramDataSet.TGisMap): TzTatukViewer;
+    function CreateMap(zFbDataSet: TzFbDataSet; map: TzDiagramDataSet.TzMapCtrl): TzMap;
+    // collega la mappa alla vista dello stesso dataset: mostra le righe selezionate (o la corrente)
+    procedure LinkMapToView(Map: TzMap; zFbDataSet: TzFbDataSet);
   private
     SkipOpenDataSet: boolean;
     CreatingControls: boolean;
@@ -670,19 +673,54 @@ begin
   doAfterCreateComponent(pdf.zDiagramDataSet.name, result);
 end;
 
-// function TLayoutController.CreateTatukMap(zFbDataSet: TzFbDataSet; map: TzDiagramDataSet.TGisMap): TzTatukViewer;
-// begin
-// result := FormController.GetCtrlOwner.FindComponent(map.ComponentName) as TzTatukViewer;
-// if assigned(result) then
-// Exit;
-//
-// result := TzTatukViewer.Create(FormController.GetCtrlOwner);
-// Comps.Add(result);
-// result.name := map.ComponentName;
-// InitControl(result);
-// result.MasterDataSet := zFbDataSet;
-// doAfterCreateComponent(map.zDiagramDataSet.name, result);
-// end;
+function TLayoutController.CreateMap(zFbDataSet: TzFbDataSet; map: TzDiagramDataSet.TzMapCtrl): TzMap;
+begin
+  result := FormController.GetCtrlOwner.FindComponent(map.ComponentName) as TzMap;
+  if assigned(result) then
+    Exit;
+
+  result := TzMap.Create(FormController.GetCtrlOwner);
+  Comps.Add(result);
+  result.name := map.ComponentName;
+  InitControl(result);
+  result.DiagramCtrl := map;
+  // campi con le coordinate: facoltativi, vuoti la mappa usa LATITUDINE e LONGITUDINE in gradi decimali
+  result.LatitudeField := map.LatitudeField;
+  result.LongitudeField := map.LongitudeField;
+  result.TitleField := map.TitleField;
+  result.CoordinateFormat := map.CoordinateFormat;
+  result.UtmZone := map.UtmZone;
+  result.zDataSet := zFbDataSet;
+  doAfterCreateComponent(map.zDiagramDataSet.name, result);
+end;
+
+procedure TLayoutController.LinkMapToView(Map: TzMap; zFbDataSet: TzFbDataSet);
+var
+  i: Integer;
+  View: TzDbView;
+begin
+  if not assigned(Map) or not assigned(zFbDataSet) then
+    Exit;
+
+  for i := 0 to Comps.Count - 1 do
+    if Comps[i] is TzDbView then
+      if TzDbView(Comps[i]).zDataSet = zFbDataSet then
+      begin
+        View := TzDbView(Comps[i]);
+
+        Map.RowsEnumerator := procedure(Proc: TProc)
+          begin
+            View.GetSelectedRows(Proc);
+          end;
+
+        // se la vista ha gia' un gestore (la form) non lo si sostituisce: la mappa segue allora solo la riga corrente
+        if not assigned(View.OnSelectionChanged) then
+          View.OnSelectionChanged := Map.SelectionChanged;
+
+        Map.RefreshMarkers;
+        Exit;
+      end;
+end;
 
 procedure TLayoutController.CreateTreeMenu;
 var
@@ -2350,7 +2388,7 @@ procedure TLayoutController.CreateLayoutStructure;
         AddDbCtrls(grpDataSetControls, zDiagramDataSet.DbCharts);
         AddDbCtrls(grpDataSetControls, zDiagramDataSet.DbSchedulers);
         AddDbCtrls(grpDataSetControls, zDiagramDataSet.DbFiles);
-        AddDbCtrls(grpDataSetControls, zDiagramDataSet.GisMaps);
+        AddDbCtrls(grpDataSetControls, zDiagramDataSet.zMaps);
         /// ////////////////////////
         /// ///////////////////////
         // Dettagli
@@ -2471,8 +2509,8 @@ procedure TLayoutController.CreateItemControls(CustomItem: TdxCustomLayoutItem; 
           else
             result := CreateFileViewer(nil, DbCtrl as TzDiagramDataSet.TDbFile);
         end;
-      // ctMap:
-      // result := CreateTatukMap(nil, DbCtrl as TzDiagramDataSet.TGisMap);
+      ctMap:
+        result := CreateMap(nil, DbCtrl as TzDiagramDataSet.TzMapCtrl);
     end;
   end;
 
@@ -2769,6 +2807,10 @@ procedure TLayoutController.OpenActiveDataSets(CustomItem: TdxCustomLayoutItem);
         FormController.doDatasetAssigned(DataSetName, item.Control);
       end;
     end;
+
+    // la mappa mostra le righe selezionate della vista dello stesso dataset
+    if item.Control is TzMap then
+      LinkMapToView(TzMap(item.Control), zFbDataSet);
 
     // qualora sia intervenuto dopo il primo test
     if IsDestroying then

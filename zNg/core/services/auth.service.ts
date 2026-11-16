@@ -12,6 +12,13 @@
  * modello DevExtreme) estende questa classe e la fornisce al suo posto in
  * app.config.ts, con { provide: AuthService, useExisting: <classe> }: cosi'
  * guardia, intercettori e motore usano la stessa istanza.
+ *
+ * Sessione senza token di rinnovo (cittadino di Pipa, 60 minuti): prima il
+ * rinnovo programmato due minuti prima della scadenza trovava il token di
+ * rinnovo vuoto e chiudeva la sessione senza preavviso. Ora la sessione resta
+ * aperta fino alla scadenza vera, `scadenzaSessione` la espone al preavviso
+ * (ZzPreavvisoSessioneComponent, WCAG 2.2.1) e `prolungaSessione` chiede un
+ * token nuovo alla rotta indicata in percorsoProlungaSessione.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
@@ -67,6 +74,22 @@ export class AuthService implements OnDestroy {
     const token = this._accessToken();
     return token ? this.decodeToken(token) : null;
   });
+
+  /**
+   * Istante (millisecondi) in cui la sessione si chiude senza un'azione
+   * dell'utente; null se non c'e' sessione o se si rinnova da sola (token di
+   * rinnovo presente). Lo legge il preavviso di scadenza.
+   */
+  readonly scadenzaSessione = computed<number | null>(() => {
+    if (!this._accessToken() || this._refreshToken()) return null;
+    const scadenza = this.currentUser()?.exp;
+    return scadenza ? scadenza * 1000 : null;
+  });
+
+  /** Vero se la sessione senza rinnovo automatico si puo' prolungare (rotta configurata). */
+  readonly sessioneProlungabile = computed(
+    () => !this._refreshToken() && !!this.accesso.percorsoProlungaSessione,
+  );
 
   /** Pagina da riaprire dopo il login (la imposta la guardia). */
   lastAuthenticatedPath: string = this.accesso.percorsoIniziale;
@@ -142,6 +165,35 @@ export class AuthService implements OnDestroy {
           }
           return throwError(() => error);
         }),
+      );
+  }
+
+  // ═══ Prolungamento ═══
+
+  /**
+   * Prolunga la sessione su richiesta dell'utente (preavviso di scadenza). Con
+   * il token di rinnovo e' un rinnovo ordinario; senza, chiede un token nuovo a
+   * percorsoProlungaSessione (zServer: /auth/prolunga-cittadino), che vuole il
+   * token attuale ancora valido. Il rifiuto arriva senza notifica: lo mostra
+   * il preavviso.
+   */
+  prolungaSessione(): Observable<void> {
+    if (this._refreshToken()) {
+      return this.refreshAccessToken().pipe(map(() => undefined));
+    }
+    const percorso = this.accesso.percorsoProlungaSessione;
+    if (!percorso || !this._accessToken()) {
+      return throwError(() => new Error('Sessione non prolungabile'));
+    }
+    return this.http
+      .post<{ token: string }>(
+        `${this.baseUrl}${percorso}`,
+        {},
+        { context: new HttpContext().set(ERRORE_SILENZIOSO, true) },
+      )
+      .pipe(
+        tap((risposta) => this.salvaToken(risposta.token, '')),
+        map(() => undefined),
       );
   }
 
@@ -244,6 +296,19 @@ export class AuthService implements OnDestroy {
     if (!payload) return;
 
     const expiresAt = payload.exp * 1000;
+
+    // Senza token di rinnovo non c'e' niente da rinnovare: la sessione resta
+    // aperta fino alla scadenza vera (il preavviso offre di prolungarla), poi
+    // si chiude con l'avviso di sessione scaduta. Prima il rinnovo tentato due
+    // minuti prima la chiudeva in anticipo e senza preavviso (WCAG 2.2.1).
+    if (!this._refreshToken()) {
+      this.refreshTimer = setTimeout(
+        () => this.forceLogout('session_expired'),
+        Math.max(0, expiresAt - Date.now()),
+      );
+      return;
+    }
+
     const bufferMs = 2 * 60 * 1000; // due minuti prima della scadenza
     const delay = expiresAt - Date.now() - bufferMs;
 

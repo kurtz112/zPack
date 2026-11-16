@@ -19,6 +19,8 @@ uses
   Vcl.Dialogs,
   Vcl.ExtCtrls,
   Vcl.ImgList,
+  Vcl.Clipbrd,
+  Vcl.Menus,
 
   Data.DB,
 
@@ -85,7 +87,7 @@ type
     procedure SetCoordinates(rec: TTMSFNCMapsCoordinateRec);
   end;
 
-  TzMap = class(TFrame, IzBaseComponent)
+  TzMap = class(TFrame, IzBaseComponent, IzBaseDbComponent)
     dxStatusBar: TdxStatusBar;
     Timer: TTimer;
     dxStatusBarContainer3: TdxStatusBarContainerControl;
@@ -106,7 +108,14 @@ type
     dxBarButton3: TdxBarButton;
     EditTools: TAction;
     dxBarButton4: TdxBarButton;
+    actCopiaMapId: TAction;
+    actProprietaZMap: TAction;
+    dxBarButton5: TdxBarButton;
+    dxBarButton6: TdxBarButton;
     procedure actConsoleExecute(Sender: TObject);
+    procedure actCopiaMapIdExecute(Sender: TObject);
+    procedure actProprietaZMapExecute(Sender: TObject);
+    procedure actProprietaZMapUpdate(Sender: TObject);
     procedure actConsoleUpdate(Sender: TObject);
     procedure actPersonalizzaExecute(Sender: TObject);
     procedure DescrizioneExecute(Sender: TObject);
@@ -152,6 +161,26 @@ type
     FOnMapClick: TTMSFNCMapsBaseEvent;
     FOnMarkerClick: TTMSFNCMapsBaseEvent;
     FOnPolyElementClick: TTMSFNCMapsBaseEvent;
+  private // IzBaseDbComponent: segnaposto generati dalle righe del dataset
+    FzDataSet: TzFbDataSet;
+    FDataLink: TDataSource;
+    FRefreshTimer: TTimer;
+    FLatitudeField: string;
+    FLongitudeField: string;
+    FTitleField: string;
+    FCoordinateFormat: TzMapCoordinateFormat;
+    FUtmZone: Integer;
+    FRowsEnumerator: TProc<TProc>;
+    FDiagramCtrl: TzDiagramDataSet.TzMapCtrl;
+    FLoadingRows: Boolean;
+    function GetzDataSet: TzFbDataSet; // IzBaseDbComponent.GetzDataSet
+    procedure SetzDataSet(const Value: TzFbDataSet); // IzBaseDbComponent.SetzDataSet
+    procedure DataLinkStateChange(Sender: TObject);
+    procedure DataLinkDataChange(Sender: TObject; Field: TField);
+    procedure RefreshTimerTimer(Sender: TObject);
+    procedure ReloadDataSetMarkers;
+    function ReadCoordinateField(Field: TField; out Value: Double): Boolean;
+    function ReadCoordinates(DataSet: TDataSet; out Latitude, Longitude: Double): Boolean;
   private
     StringListCache: TObjectList<TStringList>;
     procedure ClearStringListCache;
@@ -248,6 +277,12 @@ type
     procedure ClearPolylines(const DataString: string = ''); overload;
     procedure ClearPolylines(Elements: TTMSFNCMapsPolyElements; const DataString: string = ''); overload;
 
+    // Segnaposto dalle righe di zDataSet: si ricaricano da soli quando il dataset cambia stato o riga,
+    // oppure a richiesta con RefreshMarkers (con ritardo, cosi' una raffica di richieste ricarica una volta sola)
+    procedure RefreshMarkers;
+    // gestore per OnSelectionChanged di una vista: ricarica i segnaposto
+    procedure SelectionChanged(Sender: TObject);
+
     procedure ZoomToMarkers;
     procedure ZoomToPolygons;
     procedure ZoomToCircles;
@@ -259,6 +294,23 @@ type
     property CurrentLocation: TTMSFNCMapsCoordinateRec read GetCurrentLocation write SetCurrentLocation;
     property VisibleBounds: TTMSFNCMapsBoundsRec read FVisibleBounds;
     property ZoomLevel: integer read FZoomLevel write SetZoomLevel;
+
+    property zDataSet: TzFbDataSet read GetzDataSet write SetzDataSet;
+    // Campi con le coordinate, facoltativi: vuoti si usano LATITUDINE e LONGITUDINE.
+    // Con CoordinateFormat = mcfUtm il campo "latitudine" e' il Nord e quello "longitudine" l'Est (metri)
+    property LatitudeField: string read FLatitudeField write FLatitudeField;
+    property LongitudeField: string read FLongitudeField write FLongitudeField;
+    // Campo con il testo del segnaposto, facoltativo
+    property TitleField: string read FTitleField write FTitleField;
+    property CoordinateFormat: TzMapCoordinateFormat read FCoordinateFormat write FCoordinateFormat;
+    // Fuso UTM per mcfUtm; 0 = fuso predefinito
+    property UtmZone: Integer read FUtmZone write FUtmZone;
+    // Facoltativo: quando e' assegnato, i segnaposto sono le righe che il gestore fa visitare
+    // (dataset posizionato su ciascuna), per esempio le righe selezionate della griglia;
+    // senza, sono tutte le righe del dataset
+    property RowsEnumerator: TProc<TProc> read FRowsEnumerator write FRowsEnumerator;
+    // Elemento zMaps del dizionario LZ da cui nasce la mappa (nil se non nasce dal dizionario)
+    property DiagramCtrl: TzDiagramDataSet.TzMapCtrl read FDiagramCtrl write FDiagramCtrl;
   published
     property Console: Boolean read GetConsole write SetConsole;
     property MapId: string read FMapId write FMapId;
@@ -289,6 +341,7 @@ uses
   FireDAC.Comp.Client,
   zGeometriaWkb,
   zFrmInspector,
+  zMsg,
   zLocalizer,
   zBaseLib,
   System.IniFiles,
@@ -297,6 +350,12 @@ uses
   zDiagnostica.Log.Perf;
 
 {$R *.dfm}
+
+const
+  // origine dei segnaposto generati da zDataSet (DataString del segnaposto)
+  OrigineSegnapostiDataSet = 'zMapDataSet';
+  // ritardo prima di ricaricare i segnaposto: scorrendo le righe si ricarica una volta sola, a riga ferma
+  RitardoAggiornamentoSegnaposto = 300;
 
 { TGeocodingResultStruct }
 procedure TGeocodingResultStruct.Clear;
@@ -345,6 +404,227 @@ begin
   Result := FToolActions;
 end;
 
+function TzMap.GetzDataSet: TzFbDataSet; // IzBaseDbComponent.GetzDataSet
+begin
+  Result := FzDataSet;
+end;
+
+procedure TzMap.SetzDataSet(const Value: TzFbDataSet); // IzBaseDbComponent.SetzDataSet
+begin
+  if FzDataSet = Value then
+    exit;
+
+  FzDataSet := Value;
+  if assigned(Value) then
+    Value.FreeNotification(Self);
+
+  FDataLink.DataSet := Value;
+  RefreshMarkers;
+end;
+
+procedure TzMap.DataLinkStateChange(Sender: TObject);
+begin
+  // apertura, chiusura, fine di una modifica: le righe possono essere cambiate
+  RefreshMarkers;
+end;
+
+procedure TzMap.DataLinkDataChange(Sender: TObject; Field: TField);
+begin
+  // Field = nil: cambio di riga o ricarica del dataset
+  if Field = nil then
+    RefreshMarkers;
+end;
+
+procedure TzMap.RefreshTimerTimer(Sender: TObject);
+begin
+  FRefreshTimer.Enabled := false;
+  ReloadDataSetMarkers;
+end;
+
+procedure TzMap.RefreshMarkers;
+begin
+  if csDestroying in ComponentState then
+    exit;
+
+  // lo scorrimento del dataset durante il caricamento non deve rilanciare il caricamento
+  if FLoadingRows then
+    exit;
+
+  if not assigned(FzDataSet) then
+    exit;
+
+  FRefreshTimer.Enabled := false;
+  FRefreshTimer.Enabled := true;
+end;
+
+procedure TzMap.SelectionChanged(Sender: TObject);
+begin
+  RefreshMarkers;
+end;
+
+function TzMap.ReadCoordinateField(Field: TField; out Value: Double): Boolean;
+var
+  Testo: string;
+begin
+  Value := 0;
+  Result := false;
+
+  if (Field = nil) or Field.IsNull then
+    exit;
+
+  case Field.DataType of
+    ftString, ftWideString, ftFixedChar, ftFixedWideChar, ftMemo, ftWideMemo, ftFmtMemo:
+      begin
+        // testo: il separatore decimale puo' essere la virgola
+        Testo := StringReplace(Trim(Field.AsString), ',', '.', []);
+        Result := TryStrToFloat(Testo, Value, TFormatSettings.Invariant);
+      end;
+  else
+    Value := Field.AsFloat;
+    Result := true;
+  end;
+end;
+
+function TzMap.ReadCoordinates(DataSet: TDataSet; out Latitude, Longitude: Double): Boolean;
+var
+  NomeLatitudine: string;
+  NomeLongitudine: string;
+  Valore1: Double;
+  Valore2: Double;
+  Fuso: Integer;
+  Geografica: TCoordinataGeografica;
+begin
+  Latitude := 0;
+  Longitude := 0;
+  Result := false;
+
+  NomeLatitudine := FLatitudeField;
+  if NomeLatitudine.IsEmpty then
+    NomeLatitudine := 'LATITUDINE';
+
+  NomeLongitudine := FLongitudeField;
+  if NomeLongitudine.IsEmpty then
+    NomeLongitudine := 'LONGITUDINE';
+
+  if not ReadCoordinateField(DataSet.FindField(NomeLatitudine), Valore1) then
+    exit;
+  if not ReadCoordinateField(DataSet.FindField(NomeLongitudine), Valore2) then
+    exit;
+
+  case FCoordinateFormat of
+    mcfUtm:
+      begin
+        // Valore1 = Nord, Valore2 = Est
+        Fuso := FUtmZone;
+        if Fuso = 0 then
+          Fuso := FusoUtmPredefinito;
+        Geografica := GeograficaDaUtm(Valore2, Valore1, Fuso);
+        Latitude := Geografica.Latitudine;
+        Longitude := Geografica.Longitudine;
+      end;
+  else
+    Latitude := Valore1;
+    Longitude := Valore2;
+  end;
+
+  // coordinate fuori dal globo, o entrambe a zero, non hanno un punto da mostrare
+  Result := InRange(Latitude, -90, 90) and InRange(Longitude, -180, 180) and not((Latitude = 0) and (Longitude = 0));
+end;
+
+procedure TzMap.ReloadDataSetMarkers;
+var
+  Segnaposto: integer;
+  UltimaLatitudine: Double;
+  UltimaLongitudine: Double;
+  Segnalibro: TBookmark;
+  CaricaRiga: TProc;
+begin
+  if FLoadingRows or (csDestroying in ComponentState) then
+    exit;
+
+  if not assigned(FzDataSet) then
+    exit;
+
+  // la mappa diventa pronta solo a video: MapMapInitialized rilancia il caricamento
+  if not FReady then
+    exit;
+
+  // con una riga in modifica non si scorre il dataset: si ricarica al cambio di stato
+  if FzDataSet.Active and (FzDataSet.State <> dsBrowse) then
+    exit;
+
+  FLoadingRows := true;
+  Busy := true;
+  Map.BeginUpdate;
+  try
+    ClearMarkers(OrigineSegnapostiDataSet);
+
+    Segnaposto := 0;
+    UltimaLatitudine := 0;
+    UltimaLongitudine := 0;
+
+    if FzDataSet.Active and not FzDataSet.IsEmpty then
+    begin
+      CaricaRiga := procedure
+        var
+          Latitudine: Double;
+          Longitudine: Double;
+          Titolo: string;
+          Campo: TField;
+        begin
+          // le righe senza coordinate valide non hanno un punto da mostrare
+          if not ReadCoordinates(FzDataSet, Latitudine, Longitudine) then
+            exit;
+
+          Titolo := '';
+          if not FTitleField.IsEmpty then
+          begin
+            Campo := FzDataSet.FindField(FTitleField);
+            if assigned(Campo) then
+              Titolo := Campo.AsString;
+          end;
+
+          AddMarker(-1, Latitudine, Longitudine, Titolo, nil, TMarkerIconColor.icRed, OrigineSegnapostiDataSet);
+          UltimaLatitudine := Latitudine;
+          UltimaLongitudine := Longitudine;
+          inc(Segnaposto);
+        end;
+
+      if assigned(FRowsEnumerator) then
+        // righe scelte dal chiamante (per esempio le selezionate): le visita lui e ripristina la riga corrente
+        FRowsEnumerator(CaricaRiga)
+      else
+      begin
+        FzDataSet.DisableControls;
+        try
+          Segnalibro := FzDataSet.Bookmark;
+          FzDataSet.First;
+          while not FzDataSet.Eof do
+          begin
+            CaricaRiga;
+            FzDataSet.Next;
+          end;
+          if FzDataSet.BookmarkValid(Segnalibro) then
+            FzDataSet.Bookmark := Segnalibro;
+        finally
+          FzDataSet.EnableControls;
+        end;
+      end;
+    end;
+  finally
+    Map.EndUpdate;
+    Busy := false;
+    FLoadingRows := false;
+  end;
+
+  // ZoomToMarkers inquadra i segnaposto solo da due in su: con uno solo si centra la mappa su quello
+  if Segnaposto = 1 then
+    CurrentLocation := CreateCoordinate(UltimaLatitudine, UltimaLongitudine)
+  else
+    if Segnaposto > 1 then
+      ZoomToMarkers;
+end;
+
 constructor TzMap.Create(aOwner: TComponent);
 begin
   SiMain.EnterMethod(Self, 'Create');
@@ -379,6 +659,26 @@ begin
   FToolActions := TzToolActions.Create(Self);
   FToolActions.OnChange := ToolActionsChanged;
   dxBar.Visible := false;
+
+  FDiagramCtrl := nil;
+
+  FzDataSet := nil;
+  FLatitudeField := '';
+  FLongitudeField := '';
+  FTitleField := '';
+  FCoordinateFormat := mcfGradiDecimali;
+  FUtmZone := 0;
+  FRowsEnumerator := nil;
+  FLoadingRows := false;
+
+  FDataLink := TDataSource.Create(Self);
+  FDataLink.OnStateChange := DataLinkStateChange;
+  FDataLink.OnDataChange := DataLinkDataChange;
+
+  FRefreshTimer := TTimer.Create(Self);
+  FRefreshTimer.Enabled := false;
+  FRefreshTimer.Interval := RitardoAggiornamentoSegnaposto;
+  FRefreshTimer.OnTimer := RefreshTimerTimer;
 
   LoadAPI; // prima dell'assegnazione dei provider
   LoadFromBase;
@@ -522,6 +822,10 @@ end;
 procedure TzMap.Notification(AComponent: TComponent; Operation: TOperation);
 begin
   inherited Notification(AComponent, Operation);
+
+  // il dataset liberato non deve restare appeso (il TDataSource lo scollega da solo)
+  if (Operation = opRemove) and (AComponent = FzDataSet) then
+    FzDataSet := nil;
 
   if assigned(ToolActions) then
     ToolActions.RemoveNotification(AComponent);
@@ -841,6 +1145,9 @@ begin
 
   if assigned(FOnMapInitialized) then
     OnMapInitialized(Self);
+
+  // la mappa e' pronta solo a video: i segnaposto in attesa si caricano adesso
+  RefreshMarkers;
 
   SiMain.LeaveMethod(Self, 'MapMapInitialized');
 end;
@@ -1723,6 +2030,37 @@ end;
 procedure TzMap.EditToolsUpdate(Sender: TObject);
 begin
   EditTools.Visible := IsAdmin;
+end;
+
+procedure TzMap.actCopiaMapIdExecute(Sender: TObject);
+begin
+  Clipboard.AsText := GetMapId;
+  ConfirmOk(GetMapId);
+end;
+
+procedure TzMap.actProprietaZMapUpdate(Sender: TObject);
+begin
+  actProprietaZMap.Visible := IsAdmin and Assigned(FDiagramCtrl);
+end;
+
+procedure TzMap.actProprietaZMapExecute(Sender: TObject);
+begin
+  if not Assigned(FDiagramCtrl) or not Assigned(Base) then
+    Exit;
+
+  // modifica l'elemento zMaps del dizionario; alla conferma si salva il dizionario
+  // (stesso canale di zSystemFrm) e si rileggono i campi sulla mappa
+  if not zEditProperties([FDiagramCtrl]) then
+    Exit;
+
+  Base.SaveZip(csDataDictionary, 'Proprieta'' zMap ' + GetMapId);
+
+  LatitudeField := FDiagramCtrl.LatitudeField;
+  LongitudeField := FDiagramCtrl.LongitudeField;
+  TitleField := FDiagramCtrl.TitleField;
+  CoordinateFormat := FDiagramCtrl.CoordinateFormat;
+  UtmZone := FDiagramCtrl.UtmZone;
+  ReloadDataSetMarkers;
 end;
 
 function TzMap.GetProps: TzBaseComponentProps;

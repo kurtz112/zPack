@@ -14,6 +14,25 @@ uses
 
 procedure FillFirebirdMetadata(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction; const LoadSource: Boolean; CallBack: TProc<string> = nil; const loadBase: Boolean = true);
 
+// ZC 13.11.2026: rilegge dal database un solo oggetto e lo sostituisce nel
+// modello, testo compreso, senza rileggere tutto il resto. ObjectType e' uno
+// fra TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, DOMAIN, SEQUENCE, PACKAGE
+// (il package con le sue routine, ZC 13.11.2026); ObjectName e' il nome del
+// modello (PACKAGE.ROUTINE per le routine di package). Restituisce False se
+// l'oggetto non esiste piu': in quel caso lo toglie dal modello. Le stesse
+// routine del package META di FillFirebirdMetadata, filtrate sul nome: vale
+// con ogni versione del package.
+// ZC 13.11.2026: anche EXCEPTION e ROLE, che pero' richiedono META 3.0.0
+// (vedi FillFirebirdExceptionsAndRoles).
+function ReloadFirebirdObject(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction; const ObjectType, ObjectName: string): Boolean;
+
+// ZC 13.11.2026: legge eccezioni e ruoli (TzMetadata.Exceptions e Roles) da
+// META.EXCEPTIONS e META.ROLES, che ci sono dalla versione 3.0.0 del
+// package: chi la chiama controlla prima la versione installata.
+// FillFirebirdMetadata non la chiama, cosi' Gesty e WT con META 2.0 non
+// cambiano comportamento.
+procedure FillFirebirdExceptionsAndRoles(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
+
 const
   FirebirdMetadataCallBackSteps = 17;
 
@@ -23,6 +42,7 @@ uses
   Data.DB,
   Vcl.Clipbrd,
   Vcl.Dialogs,
+  zCollection,
   zMetadata.Query,
   zMetadata.Utils,
   zMetadata.Types,
@@ -45,6 +65,9 @@ type
     Connection: TFDConnection;
     Transaction: TFDTransaction;
     Qry: TFDQuery;
+    // ZC 13.11.2026: filtro sul nome per ReloadFirebirdObject; vuoto = tutto
+    FilterColumn: string;
+    FilterValue: string;
 
     function CreateQry: TFDQuery;
     procedure OpenQry(const SQL: string; const LoadSource: Boolean = False);
@@ -70,6 +93,9 @@ type
     procedure Fill_FunctionParams;
     procedure Fill_Triggers(const LoadSource: Boolean);
     procedure Fill_Packages;
+    // ZC 13.11.2026: solo con META 3.0.0, fuori da FillMetadata
+    procedure Fill_Exceptions;
+    procedure Fill_Roles;
 
     procedure Fill_Picklists;
     procedure Fill_Lookups;
@@ -81,6 +107,8 @@ type
     destructor Destroy; override;
     //
     procedure FillMetadata(const LoadSource: Boolean; CallBack: TProc<string> = nil; const loadBase: Boolean = true);
+    // ZC 13.11.2026: legge nel modello (vuoto) il solo oggetto indicato
+    procedure FillObject(const ObjectType, ObjectName: string);
   end;
 
   { TzFbMetadata }
@@ -128,13 +156,26 @@ begin
   Qry.FieldDefs.Clear;
   Qry.Params.Clear;
   // Qry.SQL.Text := StringReplace(SQL, '@LOAD_SOURCE', BoolToStr(LoadSource, true), []);
-  Qry.SQL.Text := SQL;
+
+  // ZC 13.11.2026: con il filtro la routine si legge come tabella derivata,
+  // cosi' non serve sapere quali parametri di filtro abbia la versione di
+  // META installata
+  if FilterColumn <> '' then
+    Qry.SQL.Text := 'SELECT * FROM (' + SQL + ') WHERE ' + FilterColumn + ' = :FILTER_VALUE'
+  else
+    Qry.SQL.Text := SQL;
+
   Qry.Prepare;
 
   Param := Qry.FindParam('LOAD_SOURCE');
 
   if Assigned(Param) then
     Param.value := LoadSource;
+
+  Param := Qry.FindParam('FILTER_VALUE');
+
+  if Assigned(Param) then
+    Param.AsString := FilterValue;
 
   Qry.Active := true;
 end;
@@ -209,6 +250,111 @@ begin
   end;
 
   AssignPackageDetails;
+
+  Metadata.Loaded := true;
+end;
+
+procedure TzFbMetadata.FillObject(const ObjectType, ObjectName: string);
+var
+  BareName: string;
+  Position: integer;
+
+  procedure Filter(const Column: string);
+  begin
+    FilterColumn := Column;
+    FilterValue := BareName;
+  end;
+
+begin
+  // ZC 13.11.2026: stesso ordine di FillMetadata, limitato all'oggetto
+  Assert(Assigned(Metadata));
+
+  Metadata.Clear;
+
+  // le routine di package stanno nel modello come PACKAGE.ROUTINE, nel
+  // package META con nome e package separati
+  BareName := ObjectName;
+  Position := Pos('.', BareName);
+  if Position > 0 then
+    BareName := Copy(BareName, Position + 1, MaxInt);
+
+  try
+    if SameText(ObjectType, 'TABLE') then
+    begin
+      Filter('TABLE_NAME');
+      Fill_Tables;
+      Fill_TableFields;
+      Fill_TablePrimaryKeys;
+      Fill_TableForeignKeys;
+      Filter('RELATION_NAME');
+      Fill_TableUniques;
+      Fill_TableChecks;
+      Fill_TableIndexes;
+      Filter('TABLE_NAME');
+      Fill_TableDependencies;
+    end
+    else if SameText(ObjectType, 'VIEW') then
+    begin
+      Filter('VIEW_NAME');
+      Fill_Views(true);
+      Fill_ViewFields;
+    end
+    else if SameText(ObjectType, 'PROCEDURE') then
+    begin
+      Filter('PROCEDURE_NAME');
+      Fill_Procedures(true);
+      Fill_ProcedureParams;
+    end
+    else if SameText(ObjectType, 'FUNCTION') then
+    begin
+      Filter('FUNCTION_NAME');
+      Fill_Functions(true);
+      Fill_FunctionParams;
+    end
+    else if SameText(ObjectType, 'TRIGGER') then
+    begin
+      Filter('TRIGGER_NAME');
+      Fill_Triggers(true);
+    end
+    // ZC 13.11.2026: dominio, generatore e package (fase 5 di zFbExpert)
+    else if SameText(ObjectType, 'DOMAIN') then
+    begin
+      Filter('DOMAIN_NAME');
+      Fill_Domains;
+    end
+    else if SameText(ObjectType, 'SEQUENCE') then
+    begin
+      Filter('GENERATOR_NAME');
+      Fill_Generators;
+    end
+    else if SameText(ObjectType, 'PACKAGE') then
+    begin
+      // il package porta con se' le sue routine: si rileggono con lui
+      Filter('PACKAGE_NAME');
+      Fill_Packages;
+      Fill_Procedures(true);
+      Fill_ProcedureParams;
+      Fill_Functions(true);
+      Fill_FunctionParams;
+      AssignPackageDetails;
+    end
+    // ZC 13.11.2026: eccezione e ruolo (META 3.0.0)
+    else if SameText(ObjectType, 'EXCEPTION') then
+    begin
+      Filter('EXCEPTION_NAME');
+      Fill_Exceptions;
+    end
+    else if SameText(ObjectType, 'ROLE') then
+    begin
+      Filter('ROLE_NAME');
+      Fill_Roles;
+    end
+    else
+      raise exception.Create('ReloadFirebirdObject: tipo di oggetto non gestito: ' + ObjectType);
+  finally
+    FilterColumn := '';
+    FilterValue := '';
+  end;
 
   Metadata.Loaded := true;
 end;
@@ -644,6 +790,10 @@ begin
         TableIndex.Inactive := Qry.FieldByName('INDEX_INACTIVE').AsInteger = 1;
         TableIndex.Descending := Qry.FieldByName('INDEX_TYPE').AsInteger = 1;
         TableIndex.IndexExpression := Qry.FieldByName('EXPRESSION_SOURCE').AsTrimmedString;
+        // ZC 13.11.2026: descrizione dell'indice, per l'editor di indice di
+        // zFbExpert; FindField perche' non tutte le versioni di META la danno
+        if Assigned(Qry.FindField('DESCRIPTION')) then
+          TableIndex.Description.Text := Qry.FieldByName('DESCRIPTION').AsTrimmedString;
       end
       else
         TableIndex := zTable.Indexes[idx];
@@ -874,6 +1024,54 @@ begin
   SiMain.LeaveMethod(Self, 'Fill_Procedures');
 end;
 
+// ZC 13.11.2026: eccezioni da META.EXCEPTIONS (dalla 3.0.0)
+procedure TzFbMetadata.Fill_Exceptions;
+var
+  zException: TzmdException;
+begin
+  SiMain.EnterMethod(Self, 'Fill_Exceptions');
+
+  OpenQry('SELECT * FROM META.EXCEPTIONS');
+  try
+    while not Qry.Eof do
+    begin
+      zException := Metadata.Exceptions.Add;
+      zException.name := Qry.FieldByName('EXCEPTION_NAME').AsTrimmedString;
+      zException.Number := Qry.FieldByName('EXCEPTION_NUMBER').AsInteger;
+      // il messaggio non si accorcia: gli spazi in fondo fanno parte del testo
+      zException.Message := Qry.FieldByName('EXCEPTION_MESSAGE').AsString;
+      zException.Description.Text := Qry.FieldByName('DESCRIPTION').AsTrimmedString;
+      Qry.Next;
+    end;
+  finally
+    CloseQry;
+  end;
+  SiMain.LeaveMethod(Self, 'Fill_Exceptions');
+end;
+
+// ZC 13.11.2026: ruoli da META.ROLES (dalla 3.0.0)
+procedure TzFbMetadata.Fill_Roles;
+var
+  zRole: TzmdRole;
+begin
+  SiMain.EnterMethod(Self, 'Fill_Roles');
+
+  OpenQry('SELECT * FROM META.ROLES');
+  try
+    while not Qry.Eof do
+    begin
+      zRole := Metadata.Roles.Add;
+      zRole.name := Qry.FieldByName('ROLE_NAME').AsTrimmedString;
+      zRole.OwnerName := Qry.FieldByName('OWNER_NAME').AsTrimmedString;
+      zRole.Description.Text := Qry.FieldByName('DESCRIPTION').AsTrimmedString;
+      Qry.Next;
+    end;
+  finally
+    CloseQry;
+  end;
+  SiMain.LeaveMethod(Self, 'Fill_Roles');
+end;
+
 procedure TzFbMetadata.Fill_Picklists;
 var
   Picklist: TzmdPicklist;
@@ -1063,6 +1261,128 @@ begin
     FreeAndNil(zFbMetadata);
   end;
   SiMain.LeaveMethod('FillFirebirdMetadata');
+end;
+
+// ZC 13.11.2026: eccezioni e ruoli, senza toccare il resto del modello
+procedure FillFirebirdExceptionsAndRoles(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
+var
+  zFbMetadata: TzFbMetadata;
+begin
+  Assert(Assigned(Metadata));
+  Assert(Assigned(Connection));
+  Assert(Assigned(Transaction));
+
+  Metadata.Exceptions.Clear;
+  Metadata.Roles.Clear;
+
+  zFbMetadata := TzFbMetadata.Create(Metadata, Connection, Transaction);
+  try
+    zFbMetadata.Fill_Exceptions;
+    zFbMetadata.Fill_Roles;
+  finally
+    FreeAndNil(zFbMetadata);
+  end;
+end;
+
+// ZC 13.11.2026: sostituisce Target con Source. Assign di tabella, vista e
+// procedura non copia nome e descrizione: si copiano qui.
+procedure ReplaceItem(Target, Source: TzMetadataItem);
+begin
+  Target.Assign(Source);
+  Target.Name := Source.Name;
+  Target.Description.Text := Source.Description.Text;
+end;
+
+// ZC 13.11.2026: le routine del package stanno anche fra procedure e
+// funzioni del modello: si tolgono quelle vecchie e si mettono le rilette
+procedure ReplacePackageRoutines(Metadata, Fresh: TzMetadata; const PackageName: string);
+var
+  Index: integer;
+begin
+  for Index := Metadata.Procedures.Count - 1 downto 0 do
+    if SameText(Metadata.Procedures[Index].Package, PackageName) then
+      Metadata.Procedures.Delete(Index);
+
+  for Index := 0 to Fresh.Procedures.Count - 1 do
+    ReplaceItem(Metadata.Procedures.Add, Fresh.Procedures[Index]);
+
+  for Index := Metadata.Functions.Count - 1 downto 0 do
+    if SameText(Metadata.Functions[Index].Package, PackageName) then
+      Metadata.Functions.Delete(Index);
+
+  for Index := 0 to Fresh.Functions.Count - 1 do
+    ReplaceItem(Metadata.Functions.Add, Fresh.Functions[Index]);
+end;
+
+function ReloadFirebirdObject(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction; const ObjectType, ObjectName: string): Boolean;
+
+  // Copia l'oggetto letto (se c'e') al posto di quello del modello, o lo
+  // aggiunge; se non c'e' piu', lo toglie
+  function Replace(Target, Source: TzCustomCollection): Boolean;
+  var
+    SourceIndex, TargetIndex: integer;
+  begin
+    SourceIndex := Source.IndexOf(ObjectName);
+    TargetIndex := Target.IndexOf(ObjectName);
+
+    result := SourceIndex >= 0;
+
+    if result then
+    begin
+      if TargetIndex < 0 then
+        ReplaceItem(TzMetadataItem(Target.Add), TzMetadataItem(Source.Items[SourceIndex]))
+      else
+        ReplaceItem(TzMetadataItem(Target.Items[TargetIndex]), TzMetadataItem(Source.Items[SourceIndex]));
+    end
+    else
+      if TargetIndex >= 0 then
+        Target.Delete(TargetIndex);
+  end;
+
+var
+  zFbMetadata: TzFbMetadata;
+  Fresh: TzMetadata;
+begin
+  Assert(Assigned(Metadata));
+  Assert(Assigned(Connection));
+  Assert(Assigned(Transaction));
+
+  Fresh := TzMetadata.Create(nil);
+  try
+    zFbMetadata := TzFbMetadata.Create(Fresh, Connection, Transaction);
+    try
+      zFbMetadata.FillObject(ObjectType, ObjectName);
+    finally
+      FreeAndNil(zFbMetadata);
+    end;
+
+    if SameText(ObjectType, 'TABLE') then
+      result := Replace(Metadata.Tables, Fresh.Tables)
+    else if SameText(ObjectType, 'VIEW') then
+      result := Replace(Metadata.Views, Fresh.Views)
+    else if SameText(ObjectType, 'PROCEDURE') then
+      result := Replace(Metadata.Procedures, Fresh.Procedures)
+    else if SameText(ObjectType, 'FUNCTION') then
+      result := Replace(Metadata.Functions, Fresh.Functions)
+    else if SameText(ObjectType, 'DOMAIN') then
+      result := Replace(Metadata.Domains, Fresh.Domains)
+    else if SameText(ObjectType, 'SEQUENCE') then
+      result := Replace(Metadata.Generators, Fresh.Generators)
+    else if SameText(ObjectType, 'PACKAGE') then
+    begin
+      result := Replace(Metadata.Packages, Fresh.Packages);
+      ReplacePackageRoutines(Metadata, Fresh, ObjectName);
+    end
+    // ZC 13.11.2026
+    else if SameText(ObjectType, 'EXCEPTION') then
+      result := Replace(Metadata.Exceptions, Fresh.Exceptions)
+    else if SameText(ObjectType, 'ROLE') then
+      result := Replace(Metadata.Roles, Fresh.Roles)
+    else
+      result := Replace(Metadata.Triggers, Fresh.Triggers);
+  finally
+    FreeAndNil(Fresh);
+  end;
 end;
 
 end.

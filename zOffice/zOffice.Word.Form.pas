@@ -670,6 +670,10 @@ type
     procedure InitHints;
   private
     function GetFileNamePDF: string;
+    // PDF accessibile (PDF/UA-1, Pdf.Accessibile.RichEdit): esportazione in memoria,
+    // correzione con i ruoli del documento, una sola scrittura del file. Titolo del
+    // PDF: il nome del modello. Se la correzione non riesce il file e' il PDF d'origine
+    procedure EsportaPdfAccessibile(const FileNamePdf: string; Options: TdxPSPDFReportExportOptions);
   private
     function doSalva: Boolean;
     function doSalvaConNome: Boolean;
@@ -705,6 +709,8 @@ uses
   zBaseLib,
   zMsg,
   zOffice.Word.Utils,
+  Pdf.Accessibile,
+  Pdf.Accessibile.RichEdit,
   SmartInspect.Vcl.SiAuto,
   SmartInspect.Vcl,
   zz.Folders;
@@ -742,6 +748,8 @@ constructor TzViewerWordForm.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // pulsanti grandi collegati a una TAction: icona grande invece di quella a 16 px
+  IconeGrandiDaAzioni(dxBarManager);
   FFileName := '';
   FParams.Init;
 
@@ -1121,6 +1129,10 @@ begin
   // InitDevModeFromPrinterPageSettings, che rimette dmColor da PrinterPage.GrayShading
   // (True nel .dfm, quindi bianco e nero). Se serve il colore, e' GrayShading a deciderlo.
 
+  // visibilita' e abilitazione dei pulsanti decise prima del primo disegno:
+  // altrimenti compaiono tutti e quelli non disponibili spariscono un istante dopo
+  AggiornaAzioniPrimaDiMostrare(ActionList);
+
   result := inherited ShowModal;
 
   // il ShowModal della VCL, alla chiusura, rimette il cursore salvato all'apertura:
@@ -1191,6 +1203,29 @@ begin
     result := TFolders.UserDocumentsFolder + result;
 end;
 
+procedure TzViewerWordForm.EsportaPdfAccessibile(const FileNamePdf: string; Options: TdxPSPDFReportExportOptions);
+var
+  Opzioni: TPdfOpzioniAccessibilita;
+  Esito: TPdfEsitoAccessibilita;
+  Contenuto: TBytes;
+  Modello: string;
+begin
+  Modello := Params.TemplateFileName;
+  if Modello.IsEmpty then
+    Modello := FileName;
+
+  Opzioni := TPdfOpzioniAccessibilita.Predefinite;
+  Opzioni.Titolo := TPath.GetFileNameWithoutExtension(Modello);
+  Contenuto := TPdfDocumentoRichEdit.Esporta(dxRichEditControl.Document, PrinterLink, Options, Opzioni, Esito);
+
+  if not Esito.Corretto then
+    SiMain.LogWarning('PDF non accessibile: ' + FileNamePdf + ' - ' + string.Join('; ', Esito.Avvisi));
+  if Length(Contenuto) = 0 then
+    raise Exception.Create('Esportazione PDF del documento non riuscita');
+
+  TFile.WriteAllBytes(FileNamePdf, Contenuto);
+end;
+
 procedure TzViewerWordForm.ExportPDF(const FileNamePdf: String; const silent: Boolean = false);
 var
   Options: TdxPSPDFReportExportOptions;
@@ -1218,8 +1253,9 @@ begin
 
     Options := TdxPSPDFReportExportOptions.Create;
     try
-      Options.Author := '';
-      Options.Creator := '';
+      // l'ente che emette il documento, mai l'operatore (TzPdfMetadati)
+      Options.Author := TzPdfMetadati.Autore;
+      Options.Creator := TzPdfMetadati.Applicazione;
       Options.Keywords := '';
       Options.Subject := '';
       Options.Title := '';
@@ -1230,13 +1266,15 @@ begin
       // Options.SecurityOptions
       // Options.SignatureOptions
 
+      // EmbedFonts e UseCIDFonts li forza l'esportazione accessibile, qualunque sia
+      // Params.Pdf.FontEmbedding: senza la mappa ToUnicode il PDF non e' accessibile
       Options.EmbedFonts := Params.Pdf.FontEmbedding in [zfeFull, zfeSubset];
       Options.UseCIDFonts := Params.Pdf.FontEmbedding = zfeSubset;
       Options.UseJPEGCompression := true;
 
       StartWait('Attendere...', true);
       try
-        Printer.ExportToPDF(FileName, false, Options);
+        EsportaPdfAccessibile(FileName, Options);
 
         if assigned(Params.Pdf.AfterExportProc) then
           Params.Pdf.AfterExportProc(FileName);

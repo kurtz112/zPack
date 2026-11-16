@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-03
+// Ultima modifica: 2026-11-10
 // ---------------------------------------------------------------------------
 
 // ***************************************************************************
@@ -94,6 +94,9 @@ const
   // clic su una cella di griglia per riga e colonna, collegamenti compresi
   ComandoScheda = 'scheda';
   ComandoCella = 'cella';
+  // tendina di un editor DevExpress (TcxExtLookupComboBox, TcxLookupComboBox,
+  // TcxComboBox): apre, legge le righe, sceglie, chiude
+  ComandoLookup = 'lookup';
 
 function NomePipeSonda(const Nome: string): string;
 

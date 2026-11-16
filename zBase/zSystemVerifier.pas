@@ -1775,59 +1775,52 @@ begin
   end;
 end;
 
-// (E) Duplicati: nomi duplicati nelle collection principali.  [WARNING]
+// (E) Duplicati: nomi duplicati nelle collection del dizionario.  [ERROR]
+// ZC 12.11.2026: tutte le collection di primo livello (prima solo DataSets,
+// Lookups e DataDictionary) e gravita' errore (prima avviso): con un nome
+// doppio il programma usa una sola delle voci, e in una collection ordinata
+// non sempre la stessa (l'ordinamento non e' stabile).
 function TzSystemVerifier.VerifyDuplicates(const Total: Integer; var Done: Integer): Boolean;
+var
+  Raccolta: TzCustomCollection;
+  Visti: TStringList;
+  j: Integer;
+  Voce: TzCollectionItem;
+  Etichetta: string;
+begin
+  Result := True;
 
-  function ScanCollection(const Label_: string; get: TFunc<Integer, TzCollectionItem>; Count: Integer): Boolean;
-  var
-    seen: TStringList;
-    j: Integer;
-    it: TzCollectionItem;
+  for Raccolta in FzSystem.DictionaryCollections do
   begin
-    Result := True;
-    seen := TStringList.Create;
+    Etichetta := Raccolta.ClassName;
+
+    Visti := TStringList.Create;
     try
-      seen.Sorted := True;
-      seen.CaseSensitive := False;
-      for j := 0 to Count - 1 do
+      Visti.Sorted := True;
+      Visti.CaseSensitive := False;
+
+      for j := 0 to Raccolta.Count - 1 do
       begin
-        it := get(j);
+        Voce := TzCollectionItem(Raccolta.Items[j]);
         Inc(Done);
-        if not Progress(Done, Total, 'Duplicati ' + Label_ + ': ' + it.Name) then
+        if not Progress(Done, Total, 'Duplicati ' + Etichetta + ': ' + Voce.Name) then
           Exit(False);
-        if seen.IndexOf(it.Name) >= 0 then
+
+        if Voce.Name = '' then
+          Continue;
+
+        if Visti.IndexOf(Voce.Name) >= 0 then
         begin
-          if not Emit(vsWarning, vcDuplicate, it.Name, Label_, Format('Nome duplicato nella collection %s', [Label_]), it) then
+          if not Emit(vsError, vcDuplicate, Voce.Name, Etichetta, Format('Nome duplicato nella collection %s: il programma usa una sola delle voci con questo nome', [Etichetta]), Voce) then
             Exit(False);
         end
         else
-          seen.Add(it.Name);
+          Visti.Add(Voce.Name);
       end;
     finally
-      seen.Free;
+      Visti.Free;
     end;
   end;
-
-begin
-  Result := True;
-  if not ScanCollection('DataSets',
-    function(k: Integer): TzCollectionItem
-    begin
-      Result := FzSystem.zDataSets[k];
-    end, FzSystem.zDataSets.Count) then
-    Exit(False);
-  if not ScanCollection('Lookups',
-    function(k: Integer): TzCollectionItem
-    begin
-      Result := FzSystem.zLookups[k];
-    end, FzSystem.zLookups.Count) then
-    Exit(False);
-  if not ScanCollection('DataDictionary',
-    function(k: Integer): TzCollectionItem
-    begin
-      Result := FzSystem.zDataDictionary[k];
-    end, FzSystem.zDataDictionary.Count) then
-    Exit(False);
 end;
 
 // Costruisce la closure che assegna al dataset il generatore della sua tabella.
@@ -3204,6 +3197,8 @@ begin
 end;
 
 function TzSystemVerifier.EstimateTotal: Integer;
+var
+  Raccolta: TzCustomCollection;
 begin
   Result := 0;
   if FCheckSql then
@@ -3222,8 +3217,10 @@ begin
     Inc(Result, FzSystem.zDataSets.Count);
   if FCheckLookupCardinality then
     Inc(Result, FzSystem.zLookups.Count);
+  // ZC 12.11.2026: VerifyDuplicates scorre tutte le collection del dizionario
   if FCheckDuplicates then
-    Inc(Result, FzSystem.zDataSets.Count + FzSystem.zLookups.Count + FzSystem.zDataDictionary.Count);
+    for Raccolta in FzSystem.DictionaryCollections do
+      Inc(Result, Raccolta.Count);
   if FCheckGenerators then
     Inc(Result, FzSystem.zDataSets.Count);
   if FCheckSeparators then

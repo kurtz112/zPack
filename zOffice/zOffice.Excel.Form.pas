@@ -848,6 +848,8 @@ type
     procedure VersioniDocumentoExecute(Sender: TObject);
   private
     FFileName: string;
+    // modello da cui nasce il foglio (ShowFile con i parametri): titolo del PDF
+    FTemplateFileName: string;
     FPdfFontEmbedding: TzPdfFontEmbedding;
     FAzioniDocumento: TzDocumentActionsBarHelper;
     function doSalva: Boolean;
@@ -887,6 +889,8 @@ implementation
 uses
   Winapi.ShellAPI,
   System.IOUtils,
+  Pdf.Accessibile,
+  Pdf.Accessibile.SpreadSheet,
   zdx,
   zBaseLib,
   zMsg,
@@ -946,6 +950,8 @@ constructor TzViewerExcelForm.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // pulsanti grandi collegati a una TAction: icona grande invece di quella a 16 px
+  IconeGrandiDaAzioni(dxBarManager);
   FFileName := '';
   FPdfFontEmbedding := zfeSubset;
 
@@ -1034,6 +1040,7 @@ end;
 procedure TzViewerExcelForm.ShowFile(Params: TExcelParams);
 begin
   LoadFile(Params.FileName);
+  FTemplateFileName := Params.TemplateFileName;
 
   if assigned(Params.BeforeShow) then
     Params.BeforeShow(Params.TemplateFileName, dxSpreadSheet);
@@ -1149,6 +1156,11 @@ procedure TzViewerExcelForm.ExportPDF(const FileNamePdf: String; const silent: B
 var
   Options: TdxPSPDFReportExportOptions;
   PdfFileName: string;
+  Modello: string;
+  Opzioni: TPdfOpzioniAccessibilita;
+  Esito: TPdfEsitoAccessibilita;
+  Contenuto: TBytes;
+  Foglio: TdxSpreadSheetTableView;
 begin
   if silent then
     PdfFileName := FileNamePdf
@@ -1189,8 +1201,9 @@ begin
 
   Options := TdxPSPDFReportExportOptions.Create;
   try
-    Options.Author := '';
-    Options.Creator := '';
+    // l'ente che emette il documento, mai l'operatore (TzPdfMetadati)
+    Options.Author := TzPdfMetadati.Autore;
+    Options.Creator := TzPdfMetadati.Applicazione;
     Options.Keywords := '';
     Options.Subject := '';
     Options.Title := '';
@@ -1201,13 +1214,33 @@ begin
     // Options.SecurityOptions
     // Options.SignatureOptions
 
+    // EmbedFonts e UseCIDFonts li forza l'esportazione accessibile, qualunque sia
+    // la scelta nel dialogo: senza la mappa ToUnicode il PDF non e' accessibile
     Options.EmbedFonts := PdfFontEmbedding in [zfeFull, zfeSubset];
     Options.UseCIDFonts := PdfFontEmbedding = zfeSubset;
     Options.UseJPEGCompression := true;
 
     StartWait('Attendere...', true);
     try
-      dxComponentPrinter.ExportToPDF(PdfFileName, false, Options);
+      // PDF accessibile (PDF/UA-1, Pdf.Accessibile.SpreadSheet): esportazione in memoria,
+      // correzione con i ruoli del foglio attivo, una sola scrittura del file. Titolo:
+      // il nome del modello. Se la correzione non riesce il file e' il PDF d'origine
+      Modello := FTemplateFileName;
+      if Modello.IsEmpty then
+        Modello := FileName;
+      Opzioni := TPdfOpzioniAccessibilita.Predefinite;
+      Opzioni.Titolo := TPath.GetFileNameWithoutExtension(Modello);
+      // il collegamento stampa il foglio attivo: le regole vengono da quello (nil se non e' a celle)
+      if dxSpreadSheet.ActiveSheet is TdxSpreadSheetTableView then
+        Foglio := TdxSpreadSheetTableView(dxSpreadSheet.ActiveSheet)
+      else
+        Foglio := nil;
+      Contenuto := TPdfFoglioDiCalcolo.Esporta(Foglio, dxComponentPrinterLink, Options, Opzioni, Esito);
+      if not Esito.Corretto then
+        SiMain.LogWarning('PDF non accessibile: ' + PdfFileName + ' - ' + string.Join('; ', Esito.Avvisi));
+      if Length(Contenuto) = 0 then
+        raise Exception.Create('Esportazione PDF del foglio non riuscita');
+      TFile.WriteAllBytes(PdfFileName, Contenuto);
     finally
       StopWait;
     end;
@@ -1306,6 +1339,11 @@ function TzViewerExcelForm.ShowModal: Integer;
 begin
   dxRibbon.ActiveTab := dxRibbonTabFile;
   Screen.Cursor := crDefault; // ShowModal fa un gioco strano sul cursore
+
+  // visibilita' e abilitazione dei pulsanti decise prima del primo disegno:
+  // altrimenti compaiono tutti e quelli non disponibili spariscono un istante dopo
+  AggiornaAzioniPrimaDiMostrare(ActionList);
+
   Result := inherited ShowModal;
 end;
 

@@ -190,8 +190,8 @@ begin
   if not FEngine.Report.PrepareReport(True) then
     exit;
 
-  FEngine.PDFExport.FileName := ChangeFileExt(FileName, '.pdf');
-  result := FEngine.Report.Export(FEngine.PDFExport);
+  // PDF accessibile (PDF/UA-1): esportazione in memoria, correzione, una sola scrittura
+  result := TzFastReportEngine.EsportaPdfAccessibile(FEngine.Report, FEngine.PDFExport, ChangeFileExt(FileName, '.pdf'));
   FEngine.PDFExport.FileName := '';
 
   FEngine.FreePreviewMemory;
@@ -365,8 +365,8 @@ begin
               if FEngine.Report.PrepareReport(True) then
               begin
                 ForceDirectories(TPath.GetDirectoryName(FileName));
-                FEngine.PDFExport.FileName := FileName;
-                if FEngine.Report.Export(FEngine.PDFExport) then
+                // PDF accessibile (PDF/UA-1): esportazione in memoria, correzione, una sola scrittura
+                if TzFastReportEngine.EsportaPdfAccessibile(FEngine.Report, FEngine.PDFExport, FileName) then
                   Inc(result);
                 FEngine.PDFExport.FileName := '';
                 FEngine.FreePreviewMemory;

@@ -12,7 +12,13 @@ uses
   zAI.Types;
 
 type
-  TMetadataElement = (meDomain, meTable, meView, meStoredProc, meFunc, mePackage, meTrigger, meSequence);
+  // ZC 13.11.2026: meException, meRole e meIndex in fondo, per gli editor di
+  // zFbExpert (fase 5): gli ordinali di prima non cambiano
+  // ZC 13.11.2026: meCharacterSet, meCollation e meUser in fondo, per le
+  // finestre di set di caratteri, collazioni e utenti di zFbExpert: non sono
+  // collezioni del modello (gli utenti stanno nel database di sicurezza)
+  TMetadataElement = (meDomain, meTable, meView, meStoredProc, meFunc, mePackage, meTrigger, meSequence, meException, meRole, meIndex, meCharacterSet, meCollation,
+    meUser);
 
   TProcedureType = (ptLegacy, ptSelect, ptExecute);
   TContraintType = (ctNone, ctPrimaryKey, ctForeignKey, ctUnique, ctCheck);
@@ -84,9 +90,44 @@ type
   end;
 
   TzmdGenerator = class(TzMetadataItem)
+  private
+    FInitialValue: Int64;
+    FIncrement: integer;
+    FDetailsLoaded: boolean;
   public
     constructor Create(Collection: TCollection); override;
     procedure Assign(Source: TPersistent); override;
+    // ZC 13.11.2026: valore iniziale e incremento (META.SEQUENCE_DETAILS,
+    // dalla 3.0.0). Pubbliche e non pubblicate: non entrano nel modello
+    // salvato su file. DetailsLoaded dice se sono state lette.
+    property InitialValue: Int64 read FInitialValue write FInitialValue;
+    property Increment: integer read FIncrement write FIncrement;
+    property DetailsLoaded: boolean read FDetailsLoaded write FDetailsLoaded;
+  end;
+
+  // ZC 13.11.2026: eccezione del database (META.EXCEPTIONS, dalla 3.0.0).
+  // Proprieta' pubbliche e non pubblicate, come la collezione che la
+  // contiene (TzMetadata.Exceptions): non entrano nel modello salvato su file.
+  TzmdException = class(TzMetadataItem)
+  private
+    FNumber: integer;
+    FMessage: string;
+  public
+    constructor Create(Collection: TCollection); override;
+    procedure Assign(Source: TPersistent); override;
+    property Number: integer read FNumber write FNumber;
+    property Message: string read FMessage write FMessage;
+  end;
+
+  // ZC 13.11.2026: ruolo del database (META.ROLES, dalla 3.0.0); come
+  // TzmdException, non entra nel modello salvato su file.
+  TzmdRole = class(TzMetadataItem)
+  private
+    FOwnerName: string;
+  public
+    constructor Create(Collection: TCollection); override;
+    procedure Assign(Source: TPersistent); override;
+    property OwnerName: string read FOwnerName write FOwnerName;
   end;
 
   TzmdDomain = class(TzMetadataItem)
@@ -547,6 +588,8 @@ type
     FTables: TzCollection<TzmdTable>;
     FTriggers: TzCollection<TzmdTrigger>;
     FViews: TzCollection<TzmdView>;
+    FExceptions: TzCollection<TzmdException>;
+    FRoles: TzCollection<TzmdRole>;
     procedure SetDataDictionary(const Value: TzCollection<TzmdDataDictionaryItem>);
     procedure SetDomains(const Value: TzCollection<TzmdDomain>);
     procedure SetFunctions(const Value: TzCollection<TzmdFunction>);
@@ -587,6 +630,15 @@ type
     procedure SaveToFile(const FileName: string);
 
     property Loaded: boolean read FLoaded write FLoaded;
+
+    // ZC 13.11.2026: eccezioni e ruoli (editor di zFbExpert, fase 5).
+    // Pubbliche e non pubblicate: SaveToStream scrive solo le proprieta'
+    // pubblicate, quindi il modello salvato su file da Gesty e WT resta
+    // quello di prima. FillFirebirdMetadata non le riempie: le legge
+    // FillFirebirdExceptionsAndRoles di zMetadata.Loader, che richiede il
+    // package META 3.0.0. Clear le svuota insieme al resto.
+    property Exceptions: TzCollection<TzmdException> read FExceptions;
+    property Roles: TzCollection<TzmdRole> read FRoles;
   published
     property Domains: TzCollection<TzmdDomain> read FDomains write SetDomains;
     property Generators: TzCollection<TzmdGenerator> read FGenerators write SetGenerators;
@@ -686,6 +738,9 @@ end;
 constructor TzmdGenerator.Create(Collection: TCollection);
 begin
   inherited;
+  FInitialValue := 0;
+  FIncrement := 1;
+  FDetailsLoaded := false;
 end;
 
 { TzmdGenerator }
@@ -693,6 +748,49 @@ end;
 procedure TzmdGenerator.Assign(Source: TPersistent);
 begin
   inherited;
+
+  if Source is TzmdGenerator then
+  begin
+    FInitialValue := TzmdGenerator(Source).InitialValue;
+    FIncrement := TzmdGenerator(Source).Increment;
+    FDetailsLoaded := TzmdGenerator(Source).DetailsLoaded;
+  end;
+end;
+
+// TzmdException
+
+constructor TzmdException.Create(Collection: TCollection);
+begin
+  inherited;
+  FNumber := 0;
+  FMessage := '';
+end;
+
+procedure TzmdException.Assign(Source: TPersistent);
+begin
+  inherited;
+
+  if Source is TzmdException then
+  begin
+    FNumber := TzmdException(Source).Number;
+    FMessage := TzmdException(Source).Message;
+  end;
+end;
+
+// TzmdRole
+
+constructor TzmdRole.Create(Collection: TCollection);
+begin
+  inherited;
+  FOwnerName := '';
+end;
+
+procedure TzmdRole.Assign(Source: TPersistent);
+begin
+  inherited;
+
+  if Source is TzmdRole then
+    FOwnerName := TzmdRole(Source).OwnerName;
 end;
 
 constructor TzmdDomain.Create(Collection: TCollection);
@@ -1352,6 +1450,9 @@ begin
   FPickLists := TzCollection<TzmdPicklist>.Create(TzmdPicklist, 'PickLists', img_MetaDataPickLists, nil, false);
   FLookups := TzCollection<TzmdLookup>.Create(TzmdLookup, 'Lookups', img_MetaDataLookups, nil, false);
   FDataDictionary := TzCollection<TzmdDataDictionaryItem>.Create(TzmdDataDictionaryItem, 'DataDictionary', img_MetaDataDictionary, nil, false);
+  // ZC 13.11.2026: eccezioni e ruoli, senza immagine propria
+  FExceptions := TzCollection<TzmdException>.Create(TzmdException, 'Exceptions', -1, nil, false);
+  FRoles := TzCollection<TzmdRole>.Create(TzmdRole, 'Roles', -1, nil, false);
 end;
 
 destructor TzMetadata.Destroy;
@@ -1367,6 +1468,8 @@ begin
   FreeAndNil(FPickLists);
   FreeAndNil(FLookups);
   FreeAndNil(FDataDictionary);
+  FreeAndNil(FExceptions);
+  FreeAndNil(FRoles);
   inherited;
 end;
 
@@ -1502,6 +1605,9 @@ begin
   PickLists.Clear;
   Lookups.Clear;
   DataDictionary.Clear;
+  // ZC 13.11.2026
+  Exceptions.Clear;
+  Roles.Clear;
 end;
 
 function TzMetadata.GetCheckConstraint(const ConstraintName: string): TzmdCheckConstraint;

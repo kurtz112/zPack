@@ -146,6 +146,10 @@ async function chiediNota(): Promise<string | null> {
       '<div style="max-width:420px">' +
       "<p>Verranno inviati all'assistenza l'errore e la pagina in cui è comparso. " +
       'Se vuoi, aggiungi una nota su cosa stavi facendo.</p>' +
+      // Etichetta collegata al campo (WCAG 1.3.1, 3.3.2, 4.1.2): senza, il lettore di
+      // schermo annunciava solo "modifica testo" e il campo non aveva un nome
+      `<label for="${IDENTIFICATIVO_NOTA}" style="display:block;margin-bottom:4px">` +
+      'Nota per l&#39;assistenza (facoltativa)</label>' +
       `<textarea id="${IDENTIFICATIVO_NOTA}" rows="4" maxlength="2000" ` +
       'style="width:100%;box-sizing:border-box;font:inherit"></textarea></div>',
     buttons: [

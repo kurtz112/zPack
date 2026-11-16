@@ -72,6 +72,14 @@ interface IColumnFromClipboard {
   viewVisible: boolean;
 }
 
+// Riga aperta dall'utente (output rowActivated): col clic su una riga di dati oppure, con
+// enterMode='row', col tasto Invio sulla riga che ha il fuoco. origine distingue i due casi.
+export interface ZzRigaAttivata {
+  data: Record<string, any>;
+  key: any;
+  origine: 'clic' | 'tastiera';
+}
+
 // Counter globale per ID univoci
 let _gridInstanceCounter = 0;
 
@@ -175,6 +183,10 @@ export class ZzDataGridComponent implements OnInit, OnChanges {
 
   readonly forceFormForEdit = input<boolean | undefined>(undefined);
   readonly dblClickMode = input<'edit' | 'view'>('edit');
+  // Tasto Invio su una riga: 'form' (predefinito) apre la scheda zz-form come il doppio clic;
+  // 'row' emette rowActivated, come il clic, per le pagine che aprono la riga da se'
+  // (WCAG 2.1.1: senza, la riga che si apre col clic non si apre da tastiera).
+  readonly enterMode = input<'form' | 'row'>('form');
   readonly allowView = input<boolean | undefined>(undefined);
   // Griglia di dettaglio: senza casella di ricerca, riga dei filtri e pulsanti nella
   // barra (filtri, esportazione, colonne). Le voci restano nel menu del tasto destro.
@@ -196,6 +208,8 @@ export class ZzDataGridComponent implements OnInit, OnChanges {
   readonly beforeLoad = output<{ dataset: string; extraParams: Record<string, any> }>();
   readonly rowClicked = output<DxDataGridTypes.RowClickEvent>();
   readonly rowDblClicked = output<DxDataGridTypes.RowDblClickEvent>();
+  // Riga di dati aperta col clic o, con enterMode='row', col tasto Invio.
+  readonly rowActivated = output<ZzRigaAttivata>();
   readonly selectionChanged = output<DxDataGridTypes.SelectionChangedEvent>();
   readonly focusedRowChanged = output<Record<string, any>>();
   readonly rowInserted = output<{ mode: ZzFormMode; data: Record<string, any> }>();
@@ -423,6 +437,9 @@ export class ZzDataGridComponent implements OnInit, OnChanges {
 
   handleRowClick(e: DxDataGridTypes.RowClickEvent): void {
     this.rowClicked.emit(e);
+    if (e.rowType === 'data' && e.data) {
+      this.rowActivated.emit({ data: e.data, key: e.key, origine: 'clic' });
+    }
   }
 
   handleRowDblClick(e: DxDataGridTypes.RowDblClickEvent): void {
@@ -458,6 +475,15 @@ export class ZzDataGridComponent implements OnInit, OnChanges {
   onKeyDown(e: DxDataGridTypes.KeyDownEvent): void {
     if (!e.event) return;
     if (e.event.key === 'Enter') {
+      if (this.enterMode() === 'row') {
+        // Solo con il fuoco su una riga di dati: Invio nella casella di ricerca o nella riga
+        // dei filtri resta alla griglia.
+        const riga = (e.event.target as HTMLElement | null)?.closest?.('.dx-data-row');
+        if (!riga) return;
+        e.handled = true;
+        this._attivaRigaDaTastiera();
+        return;
+      }
       e.handled = true;
       this._modifica();
     } else if (e.event.key === 'F3') {
@@ -671,9 +697,17 @@ export class ZzDataGridComponent implements OnInit, OnChanges {
       .then(buf => saveAs(new Blob([buf], { type: 'application/octet-stream' }), filename));
   }
 
+  // Accessibilita' (EN 301549, 10.x): jsPDF non scrive la struttura a tag, quindi
+  // la tabella del PDF non e' leggibile come tabella da un lettore di schermo. Il
+  // PDF porta pero' titolo, lingua e titolo mostrato dal lettore; le versioni
+  // accessibili equivalenti sono la griglia stessa e l'esportazione Excel o CSV.
   exportPDF(): void {
-    const filename = (this.metadata()?.caption ?? this.dataset()) + '.pdf';
+    const titolo = this.metadata()?.caption ?? this.dataset();
+    const filename = titolo + '.pdf';
     const doc = new jsPDF();
+    doc.setDocumentProperties({ title: titolo, creator: 'zNg' });
+    doc.setLanguage('it');
+    doc.viewerPreferences({ DisplayDocTitle: true });
     exportPdf({ jsPDFDocument: doc, component: this.grid.instance, indent: 5 })
       .then(() => doc.save(filename));
   }
@@ -1147,6 +1181,12 @@ export class ZzDataGridComponent implements OnInit, OnChanges {
   }
 
   // ── Helpers ────────────────────────────────────────────────────────────────
+
+  private _attivaRigaDaTastiera(): void {
+    if (!Object.keys(this.focusedRowData).length) return;
+    const chiave = this.grid?.instance?.option('focusedRowKey');
+    this.rowActivated.emit({ data: this.focusedRowData, key: chiave, origine: 'tastiera' });
+  }
 
   private _modifica(): void {
     if (!Object.keys(this.focusedRowData).length) return;

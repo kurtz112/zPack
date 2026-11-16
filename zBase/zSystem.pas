@@ -287,6 +287,10 @@ type
   // Aggiungere sempre in coda: l'ordinale non va spostato
   TzComponentType = (ctNull, ctView, ctCard, ctPivot, ctFile, ctMap, ctRecordView, ctTree, ctChart, ctScheduler);
 
+  // Formato dei campi con le coordinate di una mappa: gradi decimali (latitudine e longitudine WGS84)
+  // oppure UTM (campo "latitudine" = Nord, campo "longitudine" = Est, in metri, nel fuso indicato)
+  TzMapCoordinateFormat = (mcfGradiDecimali, mcfUtm);
+
   // Scheda propria della form al posto di TzDbCardDlg, come OnShowCard di
   // TzDbView (stessa firma: lo stesso gestore va bene per tutti i componenti)
   TzShowCardEvent = procedure(Sender: TObject; Inserting: boolean) of object;
@@ -1407,21 +1411,36 @@ type
       property Items[Index: integer]: TDbFile read GetItem write SetItem; default;
     end;
 
-    TGisMap = class(TzDiagramCtrl)
+    TzMapCtrl = class(TzDiagramCtrl)
+    private
+      FLatitudeField: string;
+      FLongitudeField: string;
+      FTitleField: string;
+      FCoordinateFormat: TzMapCoordinateFormat;
+      FUtmZone: Integer;
     public
       constructor Create(Collection: TCollection); override;
       procedure Assign(Source: TPersistent); override;
       function zComponentType: TzComponentType; override;
+    published
+      // facoltativi: vuoti, la mappa usa i campi LATITUDINE e LONGITUDINE in gradi decimali
+      property LatitudeField: string read FLatitudeField write FLatitudeField;
+      property LongitudeField: string read FLongitudeField write FLongitudeField;
+      // facoltativo: campo con il testo del segnaposto
+      property TitleField: string read FTitleField write FTitleField;
+      property CoordinateFormat: TzMapCoordinateFormat read FCoordinateFormat write FCoordinateFormat default mcfGradiDecimali;
+      // solo per il formato UTM; 0 = fuso predefinito (32)
+      property UtmZone: Integer read FUtmZone write FUtmZone default 0;
     end;
 
-    TGisMaps = class(TzDiagramCtrls)
+    TzMapCtrls = class(TzDiagramCtrls)
     private
-      function GetItem(Index: integer): TGisMap;
-      procedure SetItem(Index: integer; const Value: TGisMap);
+      function GetItem(Index: integer): TzMapCtrl;
+      procedure SetItem(Index: integer; const Value: TzMapCtrl);
     public
-      function Add: TGisMap;
-      function Insert(Index: integer): TGisMap;
-      property Items[Index: integer]: TGisMap read GetItem write SetItem; default;
+      function Add: TzMapCtrl;
+      function Insert(Index: integer): TzMapCtrl;
+      property Items[Index: integer]: TzMapCtrl read GetItem write SetItem; default;
     end;
     /// ////////////////////////////////////////////
   private
@@ -1434,7 +1453,7 @@ type
     FDbCharts: TDbCharts;
     FDbSchedulers: TDbSchedulers;
     FDbFiles: TDbFiles;
-    FGisMaps: TGisMaps;
+    FzMaps: TzMapCtrls;
     procedure SetMenu(const Value: TMenu);
     procedure SetDbCards(const Value: TDbCards);
     procedure SetDbPivots(const Value: TDbPivots);
@@ -1453,7 +1472,9 @@ type
     function IsDbSchedulersStored: boolean;
     procedure SetDbViews(const Value: TDbViews);
     procedure SetDbFiles(const Value: TDbFiles);
-    procedure SeTGisMaps(const Value: TGisMaps);
+    procedure SetzMaps(const Value: TzMapCtrls);
+    // come DbRecordViews: scritta solo se usata
+    function IsZMapsStored: boolean;
   private
     FActualAccessLevel: TAccessLevel;
     FDefaultAccessLevel: TAccessLevel;
@@ -1502,7 +1523,11 @@ type
     property DbCharts: TDbCharts read FDbCharts write SetDbCharts stored IsDbChartsStored;
     property DbSchedulers: TDbSchedulers read FDbSchedulers write SetDbSchedulers stored IsDbSchedulersStored;
     property DbFiles: TDbFiles read FDbFiles write SetDbFiles;
-    property GisMaps: TGisMaps read FGisMaps write SeTGisMaps;
+    // Mappe: come DbRecordViews, si scrive solo se usata
+    property zMaps: TzMapCtrls read FzMaps write SetzMaps stored IsZMapsStored;
+    // Nome precedente di zMaps: serve solo a leggere i dizionari gia' salvati
+    // (DFM e JSON leggono le proprieta' per nome); non si riscrive mai
+    property GisMaps: TzMapCtrls read FzMaps write SetzMaps stored False;
   end;
 
   TzDiagramDataSets = class(TzCollection<TzDiagramDataSet>)
@@ -2112,6 +2137,16 @@ type
     // l'applicazione e' la stessa cartella). Solleva se il dizionario non e'
     // caricato o se un altro salvataggio e' in corso.
     procedure SaveZipUnattended(Collection2Save: TCollection2Save; const Msg2Log, UserName: string);
+    // ZC 12.11.2026: le collection di primo livello del dizionario, nello
+    // stesso ordine di LoadZip (lo stesso elenco di LzCollections in
+    // zSystem.Collections)
+    function DictionaryCollections: TArray<TzCustomCollection>;
+    // ZC 12.11.2026: nomi doppi del dizionario, una riga per nome nella forma
+    // "Collection: nome"; vuoto se non ce ne sono. SaveZip lo mostra prima di
+    // salvare, WriteZip lo scrive nel registro: il salvataggio non si blocca,
+    // perche' i dizionari dei clienti li hanno finche' non applicano la patch
+    // di sanatura
+    function DuplicateNamesReport: string;
     procedure SaveChanges;
     procedure BackupZip;
     //
@@ -6478,6 +6513,8 @@ begin
 end;
 
 constructor TzSystem.Create(aOwner: TComponent);
+var
+  Raccolta: TzCustomCollection;
 begin
   inherited;
 
@@ -6535,7 +6572,44 @@ begin
 
   FzSecurity := TzSecurity.Create(self);
 
+  // ZC 12.11.2026: sulle collection di primo livello del dizionario un nome
+  // gia' presente si rifiuta (TzCollectionItem.ValidateName), salvo durante
+  // il caricamento e fra DisableValidateName ed EnableValidateName
+  for Raccolta in DictionaryCollections do
+    Raccolta.NameDuplicates := ndRaiseError;
+
   InitPropertyEditors;
+end;
+
+function TzSystem.DictionaryCollections: TArray<TzCustomCollection>;
+begin
+  result := [zDataDictionary, zDataModules, zLookups, zStoredProcs, zGenerators, zDataSets, zDbViews, zDbCards, zDbPivots, zDbRecordViews, zDbTrees, zDbCharts, zDbSchedulers, zFiles, zPickLists, zForms, zWizards, zCubes, zMaps, zTatukMaps, zTips];
+end;
+
+function TzSystem.DuplicateNamesReport: string;
+var
+  Raccolta: TzCustomCollection;
+  Nomi: TStringList;
+  Nome: string;
+begin
+  result := '';
+
+  Nomi := TStringList.Create;
+  try
+    for Raccolta in DictionaryCollections do
+    begin
+      Nomi.Text := Raccolta.GetDuplicateNames;
+
+      for Nome in Nomi do
+      begin
+        if not result.IsEmpty then
+          result := result + sLineBreak;
+        result := result + Raccolta.ClassName + ': ' + Nome;
+      end;
+    end;
+  finally
+    FreeAndNil(Nomi);
+  end;
 end;
 
 destructor TzSystem.Destroy;
@@ -7680,6 +7754,11 @@ begin
 end;
 
 procedure TzSystem.SaveZip(Collection2Save: TCollection2Save; Msg2Log: string);
+var
+  Doppi: string;
+  Righe: TStringList;
+  Elenco: string;
+  i: integer;
 begin
   sizSystem.EnterMethod(self, 'SaveZip');
   // ==============================================================================
@@ -7701,6 +7780,32 @@ begin
   // Il test sul fileexists � per la creazione del file da db
   if (not IsAdmin) and (FileExists(FileName)) then
     Exit;
+
+  // ZC 12.11.2026: avviso, non blocco: i nomi doppi vanno sanati con una patch
+  // (due "elimina" e un "aggiungi" per nome)
+  Doppi := DuplicateNamesReport;
+  if not Doppi.IsEmpty then
+  begin
+    Righe := TStringList.Create;
+    try
+      Righe.Text := Doppi;
+      Elenco := '';
+      for i := 0 to Righe.Count - 1 do
+      begin
+        if i = 20 then
+        begin
+          Elenco := Elenco + sLineBreak + Format('... e altri %d', [Righe.Count - 20]);
+          Break;
+        end;
+        Elenco := Elenco + sLineBreak + Righe[i];
+      end;
+
+      ConfirmOk(Format('Il dizionario contiene %d nomi doppi: per ognuno il programma usa una sola delle voci, e non sempre la stessa.', [Righe.Count]) + sLineBreak +
+        'Il salvataggio prosegue; i doppi vanno tolti con una patch del dizionario.' + sLineBreak + Elenco, mtWarning);
+    finally
+      FreeAndNil(Righe);
+    end;
+  end;
 
   WriteZip(Collection2Save, Msg2Log, zSecurity.LoginParams.UserName, Path + 'BackupLZ\');
   sizSystem.LeaveMethod(self, 'SaveZip');
@@ -7726,6 +7831,7 @@ procedure TzSystem.WriteZip(Collection2Save: TCollection2Save; const Msg2Log, Us
 var
   Zipper: TZipper;
   Log: TStringList;
+  Doppi: string;
 
   procedure SaveLog;
   begin
@@ -7781,6 +7887,11 @@ var
 begin
   if ZipBusy then
     Exit;
+
+  // ZC 12.11.2026: i nomi doppi si registrano a ogni salvataggio, anche senza finestra
+  Doppi := DuplicateNamesReport;
+  if not Doppi.IsEmpty then
+    sizSystem.LogWarning('WriteZip: nomi doppi nel dizionario' + sLineBreak + Doppi);
 
   FZipBusy := true;
   try
@@ -9885,7 +9996,7 @@ begin
   FDbCharts := TDbCharts.Create(TDbChart, 'Charts', imgCharts, self);
   FDbSchedulers := TDbSchedulers.Create(TDbScheduler, 'Schedulers', imgSchedulers, self);
   FDbFiles := TDbFiles.Create(TDbFile, 'Files', imgPdf, self);
-  FGisMaps := TGisMaps.Create(TGisMap, 'GisMaps', imgMaps, self);
+  FzMaps := TzMapCtrls.Create(TzMapCtrl, 'zMaps', imgMaps, self);
   // <=======================>
   View := DbViews.Add;
   View.Name := Name;
@@ -9909,7 +10020,7 @@ begin
   FreeAndNil(FDbCharts);
   FreeAndNil(FDbSchedulers);
   FreeAndNil(FDbFiles);
-  FreeAndNil(FGisMaps);
+  FreeAndNil(FzMaps);
   inherited;
 end;
 
@@ -9939,7 +10050,7 @@ begin
       self.DbCharts.Assign(src.DbCharts);
       self.DbSchedulers.Assign(src.DbSchedulers);
       self.DbFiles.Assign(src.DbFiles);
-      self.GisMaps.Assign(src.GisMaps);
+      self.zMaps.Assign(src.zMaps);
 
       self.DefaultAccessLevel := src.DefaultAccessLevel;
       self.ActualAccessLevel := src.ActualAccessLevel;
@@ -10082,7 +10193,7 @@ begin
     DbCharts.NameChanged(Name, OldName);
     DbSchedulers.NameChanged(Name, OldName);
     DbFiles.NameChanged(Name, OldName);
-    GisMaps.NameChanged(Name, OldName);
+    zMaps.NameChanged(Name, OldName);
   end;
 end;
 
@@ -10851,7 +10962,7 @@ end;
 
 function TzDiagramDataSet.VisibleCount: integer;
 begin
-  result := DbViews.VisibleCount + DbCards.VisibleCount + DbPivots.VisibleCount + DbRecordViews.VisibleCount + DbTrees.VisibleCount + DbCharts.VisibleCount + DbSchedulers.VisibleCount + DbFiles.VisibleCount + GisMaps.VisibleCount;
+  result := DbViews.VisibleCount + DbCards.VisibleCount + DbPivots.VisibleCount + DbRecordViews.VisibleCount + DbTrees.VisibleCount + DbCharts.VisibleCount + DbSchedulers.VisibleCount + DbFiles.VisibleCount + zMaps.VisibleCount;
 end;
 
 procedure TzDiagramDataSet.SetDbTrees(const Value: TDbTrees);
@@ -10904,9 +11015,14 @@ begin
   FDbPivots.Assign(Value);
 end;
 
-procedure TzDiagramDataSet.SeTGisMaps(const Value: TGisMaps);
+function TzDiagramDataSet.IsZMapsStored: boolean;
 begin
-  FGisMaps.Assign(Value);
+  result := FzMaps.count > 0;
+end;
+
+procedure TzDiagramDataSet.SetzMaps(const Value: TzMapCtrls);
+begin
+  FzMaps.Assign(Value);
 end;
 
 procedure TzDiagramDataSet.SetDbViews(const Value: TDbViews);
@@ -11769,24 +11885,34 @@ begin
   Items[Index].Assign(Value);
 end;
 
-constructor TzDiagramDataSet.TGisMap.Create(Collection: TCollection);
+constructor TzDiagramDataSet.TzMapCtrl.Create(Collection: TCollection);
 begin
   inherited;
+  FLatitudeField := '';
+  FLongitudeField := '';
+  FTitleField := '';
+  FCoordinateFormat := mcfGradiDecimali;
+  FUtmZone := 0;
 end;
 
-procedure TzDiagramDataSet.TGisMap.Assign(Source: TPersistent);
+procedure TzDiagramDataSet.TzMapCtrl.Assign(Source: TPersistent);
 var
-  src: TGisMap;
+  src: TzMapCtrl;
 begin
   inherited; // setta  ereditate
 
-  if Source is TGisMap then
+  if Source is TzMapCtrl then
   begin
-    src := TGisMap(Source);
+    src := TzMapCtrl(Source);
+    self.LatitudeField := src.LatitudeField;
+    self.LongitudeField := src.LongitudeField;
+    self.TitleField := src.TitleField;
+    self.CoordinateFormat := src.CoordinateFormat;
+    self.UtmZone := src.UtmZone;
   end;
 end;
 
-function TzDiagramDataSet.TGisMap.zComponentType: TzComponentType;
+function TzDiagramDataSet.TzMapCtrl.zComponentType: TzComponentType;
 begin
   result := ctMap;
 end;
@@ -11946,24 +12072,24 @@ begin
   Items[Index].Assign(Value);
 end;
 
-function TzDiagramDataSet.TGisMaps.Add: TGisMap;
+function TzDiagramDataSet.TzMapCtrls.Add: TzMapCtrl;
 begin
-  result := TGisMap(inherited Add);
+  result := TzMapCtrl(inherited Add);
 end;
 
-function TzDiagramDataSet.TGisMaps.GetItem(Index: integer): TGisMap;
+function TzDiagramDataSet.TzMapCtrls.GetItem(Index: integer): TzMapCtrl;
 begin
-  result := TGisMap(inherited Items[Index]);
+  result := TzMapCtrl(inherited Items[Index]);
 end;
 
-function TzDiagramDataSet.TGisMaps.Insert(Index: integer): TGisMap;
+function TzDiagramDataSet.TzMapCtrls.Insert(Index: integer): TzMapCtrl;
 begin
-  result := TGisMap(inherited Insert(Index));
+  result := TzMapCtrl(inherited Insert(Index));
 end;
 
-procedure TzDiagramDataSet.TGisMaps.SetItem(Index: integer;
+procedure TzDiagramDataSet.TzMapCtrls.SetItem(Index: integer;
 
-const Value: TGisMap);
+const Value: TzMapCtrl);
 begin
   Items[Index].Assign(Value);
 end;

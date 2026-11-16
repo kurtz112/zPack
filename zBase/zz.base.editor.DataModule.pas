@@ -1389,7 +1389,7 @@ begin
   Node.Values[colCards.VisibleIndex] := zDiagramDataSet.DbCards.count.ToString;
   Node.Values[colCubes.VisibleIndex] := zDiagramDataSet.DbPivots.count.ToString;
   Node.Values[colFileViewers.VisibleIndex] := zDiagramDataSet.DbFiles.count.ToString;
-  Node.Values[colGoogleMaps.VisibleIndex] := zDiagramDataSet.GisMaps.count.ToString;
+  Node.Values[colGoogleMaps.VisibleIndex] := zDiagramDataSet.zMaps.count.ToString;
   Node.Values[colRecordViews.VisibleIndex] := zDiagramDataSet.DbRecordViews.count.ToString;
   Node.Values[colTrees.VisibleIndex] := zDiagramDataSet.DbTrees.count.ToString;
   Node.Values[colCharts.VisibleIndex] := zDiagramDataSet.DbCharts.count.ToString;
@@ -1552,7 +1552,7 @@ begin
 
   if Assigned(zDiagramDataSet) then
     if Edit_zCollections([zDiagramDataSet.DbViews, zDiagramDataSet.DbCards, zDiagramDataSet.DbPivots, zDiagramDataSet.DbRecordViews, zDiagramDataSet.DbTrees, zDiagramDataSet.DbCharts, zDiagramDataSet.DbSchedulers, zDiagramDataSet.DbFiles,
-      zDiagramDataSet.GisMaps],
+      zDiagramDataSet.zMaps],
       procedure(form: TzFormCollection)
       begin
         form.FrameCollection.FullExpand;
