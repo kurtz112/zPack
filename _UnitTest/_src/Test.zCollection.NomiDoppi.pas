@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-12
+// Ultima modifica: 2026-11-18
 // ---------------------------------------------------------------------------
 unit Test.zCollection.NomiDoppi;
 
@@ -81,6 +81,15 @@ type
 
     [Test]
     procedure Doppi_SenzaDistinzioneDiMaiuscole;
+
+    // ZBASE-COL-015 (ex DIV-COL-1, corretta il 2026-11-18, voce R-201): una collezione
+    // letta dall'archivio e poi svuotata si salva vuota; una mai letta no
+    [Test]
+    procedure LoadedFromStream_MaiLetta_Falso;
+    [Test]
+    procedure LoadedFromStream_DopoLaLettura_VeroAncheSeSiSvuota;
+    [Test]
+    procedure CollezioneSvuotata_ViaDiAndataERitorno_RestaVuota;
   end;
 
   [TestFixture]
@@ -411,6 +420,50 @@ begin
     begin
       FVoci.Add.Name := 'UNICA';
     end, EzCollectionDuplicateName, 'dopo il caricamento i nomi nuovi si controllano');
+end;
+
+procedure TTestNomiDoppiCollection.LoadedFromStream_MaiLetta_Falso;
+begin
+  Aggiungi('A');
+  FVoci.Clear;
+
+  Assert.IsFalse(FVoci.LoadedFromStream, 'una collezione costruita a mano non e'' stata letta dall''archivio');
+end;
+
+procedure TTestNomiDoppiCollection.LoadedFromStream_DopoLaLettura_VeroAncheSeSiSvuota;
+begin
+  FVoci.AsDFM := TestoConDoppi;
+
+  Assert.IsTrue(FVoci.LoadedFromStream);
+
+  FVoci.Clear;
+
+  Assert.AreEqual(0, FVoci.Count);
+  Assert.IsTrue(FVoci.LoadedFromStream, 'svuotata dopo la lettura: va salvata vuota, non saltata');
+end;
+
+procedure TTestNomiDoppiCollection.CollezioneSvuotata_ViaDiAndataERitorno_RestaVuota;
+var
+  Letta: TzTips;
+  Testo: string;
+begin
+  FVoci.AsDFM := TestoConDoppi;
+  FVoci.Clear;
+  // il JSON e' il formato di scrittura dell'archivio: una collezione vuota produce un testo non vuoto
+  Testo := FVoci.AsJSON;
+  Assert.AreNotEqual('', Trim(Testo), 'la collezione vuota deve produrre un membro da scrivere nell''archivio');
+
+  Letta := TzTips.Create(TzTip, 'Tips', -1, nil, False);
+  try
+    Letta.AsDFM := TestoConDoppi;
+    Assert.AreEqual(3, Letta.Count);
+
+    Letta.AsJSON := Testo;
+
+    Assert.AreEqual(0, Letta.Count, 'rileggere la collezione salvata vuota non deve far ricomparire gli elementi');
+  finally
+    Letta.Free;
+  end;
 end;
 
 procedure TTestNomiDoppiCollection.Doppi_SenzaDistinzioneDiMaiuscole;

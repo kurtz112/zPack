@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-13
+// Ultima modifica: 2026-11-16
 // ---------------------------------------------------------------------------
 unit zFb.SqlLinks;
 
@@ -28,9 +28,30 @@ unit zFb.SqlLinks;
 // aprono la tabella o la vista che l'alias indica nella FROM o nella JOIN
 // dell'istruzione corrente. Non riconosce i nomi dentro stringhe e commenti.
 //
-// La ricerca e' un accesso a dizionario: l'indice dei nomi si costruisce una
-// volta dal modello e si rifa' quando la sessione avvisa che i metadati sono
+// La ricerca è un accesso a dizionario: l'indice dei nomi si costruisce una
+// volta dal modello e si rifà quando la sessione avvisa che i metadati sono
 // cambiati (TzFbSession.Subscribe). Nessuna query al database.
+//
+// Modifica (2026-11-16, richiesta dell'utente): i nomi che hanno un
+// collegamento sono sempre di un altro colore, come in IBExpert, non solo
+// con Ctrl premuto; Ctrl+clic e sottolineatura restano come prima. Il colore
+// lo dà il colorizzatore dell'editor (TSynSQLSyn), non un disegno sopra il
+// testo: i nomi dell'indice diventano la sua lista TableNames e il colore il
+// suo attributo TableNameAttri. Così il testo si disegna una volta sola,
+// con la selezione, la riga corrente e lo scorrimento gestiti da SynEdit, e
+// stringhe e commenti restano esclusi da sé (il colorizzatore li riconosce
+// prima dei nomi). Un disegno in phAfterPaint avrebbe dovuto ridisegnare
+// ogni nome sopra quello già scritto, sbagliando sulla selezione e sui nomi
+// spezzati. Limiti del colorizzatore: un nome uguale a una parola chiave di
+// SQL resta della parola chiave, e i nomi fra virgolette non si colorano
+// (Ctrl+clic e F12 li aprono lo stesso).
+//
+// Il colore viene da LinkColor, schiarito sugli sfondi scuri dove il blu non
+// si leggerebbe; i commenti diventano corsivi in un colore a metà fra testo e
+// sfondo (MutedComments). Tutti e due si ricalcolano quando l'editor cambia
+// colori (cambio di skin) e la lista dei nomi si rifà dopo un avviso della
+// sessione: lo fanno al primo disegno dell'editor che segue (WM_PAINT), così
+// una raffica di avvisi costa un solo rifacimento.
 
 interface
 
@@ -50,6 +71,7 @@ uses
   SynEdit,
   SynEditTypes,
   SynEditHighlighter,
+  SynHighlighterSQL,
   zMetadata,
   zFb.Session,
   zFb.Host;
@@ -88,6 +110,17 @@ type
     FLinkColor: TColor;
     FOnOpen: TzFbSqlLinkOpenEvent;
 
+    // colori sempre visibili: nomi con collegamento e commenti attenuati
+    FColorNames: Boolean;
+    FMutedComments: Boolean;
+    // lista dei nomi del colorizzatore da rifare al prossimo disegno
+    FHighlightPending: Boolean;
+    // colori dell'editor e del collegamento con cui si sono calcolati gli
+    // attributi: se cambiano (skin) si ricalcolano
+    FAppliedBackground: TColor;
+    FAppliedText: TColor;
+    FAppliedLinkColor: TColor;
+
     // collegamento mostrato: riga del testo (da 1), primo carattere e
     // carattere dopo l'ultimo
     FLinkActive: Boolean;
@@ -117,6 +150,16 @@ type
     procedure InvalidateLink;
     procedure PaintLink(Canvas: TCanvas);
 
+    // colorizzatore dell'editor, se è quello SQL di SynEdit
+    function SqlHighlighter: TSynSQLSyn;
+    procedure RequestHighlight;
+    // al disegno: lista dei nomi e colori del colorizzatore
+    procedure ApplyHighlight;
+    procedure UpdateHighlightNames;
+    procedure SetColorNames(const Value: Boolean);
+    procedure SetMutedComments(const Value: Boolean);
+    procedure SetLinkColor(const Value: TColor);
+
     procedure OpenActionExecute(Sender: TObject);
   protected
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
@@ -134,20 +177,27 @@ type
     // l'albero della struttura del pannello di script (zFb.ScriptPanel).
     function Find(const Name: string; out Target: TzFbSqlLinkTarget): Boolean;
 
-    // Apre l'oggetto sotto il cursore di testo; False se non ce n'e' uno.
+    // Apre l'oggetto sotto il cursore di testo; False se non ce n'è uno.
     function OpenAtCaret: Boolean;
     function Open(const Target: TzFbSqlLinkTarget): Boolean;
 
     property Editor: TCustomSynEdit read FEditor;
     property Session: TzFbSession read FSession write SetSession;
-    // Ospite a cui chiedere l'apertura; se non e' assegnato si usa HostOf
+    // Ospite a cui chiedere l'apertura; se non è assegnato si usa HostOf
     // sul proprietario del componente.
     property Host: IzFbHost read FHost write FHost;
     // "Apri l'oggetto": da mettere nel menu contestuale dell'editor.
     property OpenAction: TAction read FOpenAction;
-    property LinkColor: TColor read FLinkColor write FLinkColor;
+    property LinkColor: TColor read FLinkColor write SetLinkColor;
+    // Colore che i nomi con collegamento e la sottolineatura hanno davvero:
+    // LinkColor, o un colore chiaro se LinkColor non si legge sullo sfondo.
+    function EffectiveLinkColor: TColor;
+    // Nomi con collegamento sempre colorati (predefinito True).
+    property ColorNames: Boolean read FColorNames write SetColorNames;
+    // Commenti in corsivo con un colore attenuato (predefinito True).
+    property MutedComments: Boolean read FMutedComments write SetMutedComments;
     // Prima di chiedere all'ospite: un gestore che imposta Handled si occupa
-    // da se' dell'apertura.
+    // da sé dell'apertura.
     property OnOpen: TzFbSqlLinkOpenEvent read FOnOpen write FOnOpen;
   end;
 
@@ -179,7 +229,7 @@ begin
 end;
 
 // Nome normalizzato: un identificatore semplice vale maiuscolo, uno fra
-// virgolette vale com'e' scritto (Firebird distingue le maiuscole solo li').
+// virgolette vale com'è scritto (Firebird distingue le maiuscole solo lì).
 function NormalizeName(const Text: string): string;
 begin
   if (Length(Text) >= 2) and (Text[1] = '"') and (Text[Length(Text)] = '"') then
@@ -189,7 +239,7 @@ begin
 end;
 
 // Nomi di una riga, saltando le stringhe fra apici e il commento "--".
-// I commenti /* */ su piu' righe li esclude InStringOrComment.
+// I commenti /* */ su più righe li esclude InStringOrComment.
 function TokenizeLine(const S: string): TArray<TzFbSqlToken>;
 var
   Tokens: TList<TzFbSqlToken>;
@@ -251,7 +301,7 @@ begin
   end;
 end;
 
-{ TzFbSqlLinkPainter }
+// TzFbSqlLinkPainter
 
 constructor TzFbSqlLinkPainter.Create(aEditor: TCustomSynEdit; aLinks: TzFbSqlLinks);
 begin
@@ -266,7 +316,7 @@ begin
     FLinks.PaintLink(ACanvas);
 end;
 
-{ TzFbSqlLinks }
+// TzFbSqlLinks
 
 constructor TzFbSqlLinks.Create(aOwner: TComponent; aEditor: TCustomSynEdit);
 begin
@@ -274,6 +324,14 @@ begin
 
   FIndex := TDictionary<string, TzFbSqlLinkTarget>.Create;
   FLinkColor := clHotLight;
+
+  FColorNames := True;
+  FMutedComments := True;
+  FHighlightPending := True;
+  // nessun colore ancora applicato: il primo disegno li calcola
+  FAppliedBackground := clNone;
+  FAppliedText := clNone;
+  FAppliedLinkColor := clNone;
 
   FOpenAction := TAction.Create(Self);
   FOpenAction.Caption := 'Apri l''oggetto';
@@ -322,7 +380,7 @@ begin
 
   if AComponent = FEditor then
   begin
-    // l'editor ha gia' liberato il plugin con i suoi e non va piu' toccato
+    // l'editor ha già liberato il plugin con i suoi e non va più toccato
     FPainter := nil;
     FEditor := nil;
     FLinkActive := False;
@@ -332,6 +390,7 @@ begin
     FSession := nil;
     FIndexValid := False;
     FLinkActive := False;
+    RequestHighlight;
   end;
 end;
 
@@ -356,14 +415,17 @@ begin
     FSession.FreeNotification(Self);
     FSession.Subscribe(SessionMetadataChanged);
   end;
+
+  RequestHighlight;
 end;
 
 procedure TzFbSqlLinks.SessionMetadataChanged(Session: TzFbSession; const Change: TzFbMetadataChange);
 begin
-  // l'indice si rifa' alla prossima richiesta, non qui: la sessione avvisa
+  // l'indice si rifà alla prossima richiesta, non qui: la sessione avvisa
   // anche per ogni singolo oggetto ricaricato
   FIndexValid := False;
   ClearLink;
+  RequestHighlight;
 end;
 
 // ---------------------------------------------------------------------------
@@ -380,7 +442,7 @@ procedure TzFbSqlLinks.Unhook;
 var
   Current, Mine: TWndMethod;
 begin
-  // si rimette la WindowProc di prima solo se nessun altro si e' agganciato
+  // si rimette la WindowProc di prima solo se nessun altro si è agganciato
   // dopo di noi: altrimenti si toglierebbe anche il suo aggancio
   Current := FEditor.WindowProc;
   Mine := EditorWindowProc;
@@ -409,7 +471,7 @@ begin
     WM_LBUTTONDOWN:
       // Ctrl+clic su un collegamento: si apre l'oggetto e il clic non
       // arriva all'editor, che altrimenti sposterebbe il cursore e
-      // comincerebbe una selezione. Il punto si rilegge qui: il clic puo'
+      // comincerebbe una selezione. Il punto si rilegge qui: il clic può
       // arrivare senza un movimento del mouse dopo la pressione di Ctrl
       if (Message.WParam and MK_CONTROL) <> 0 then
       begin
@@ -456,6 +518,11 @@ begin
 
     WM_KILLFOCUS, CM_MOUSELEAVE, WM_VSCROLL, WM_HSCROLL, WM_MOUSEWHEEL, WM_CHAR:
       ClearLink;
+
+    WM_PAINT:
+      // prima che l'editor disegni: nomi e colori del colorizzatore. Quello
+      // che invalidano lo copre il disegno che sta per cominciare
+      ApplyHighlight;
   end;
 
   FPreviousWindowProc(Message);
@@ -474,7 +541,7 @@ procedure TzFbSqlLinks.BuildIndex;
     if Name = '' then
       Exit;
 
-    // a parita' di nome vince il primo tipo aggiunto: relazioni e routine
+    // a parità di nome vince il primo tipo aggiunto: relazioni e routine
     // prima di domini, generatori e trigger
     if FIndex.ContainsKey(Name) then
       Exit;
@@ -631,7 +698,7 @@ begin
   Start := Token.Start;
   Stop := Token.Stop;
 
-  // QUALIFICATORE.NOME: il nome sotto il mouse e' preceduto da un punto
+  // QUALIFICATORE.NOME: il nome sotto il mouse è preceduto da un punto
   HasQualifier := (Found > 0) and (Tokens[Found - 1].Stop = Token.Start - 1) and (Text[Token.Start - 1] = '.');
 
   if HasQualifier then
@@ -678,7 +745,7 @@ begin
   if Lookup(Normalizza(Name), Target) then
     Exit(True);
 
-  // il nome fra virgolette puo' contenere un punto: si divide solo fuori
+  // il nome fra virgolette può contenere un punto: si divide solo fuori
   Punto := Pos('.', Name);
   if (Punto > 1) and (Pos('"', Copy(Name, 1, Punto)) = 0) then
     Result := Lookup(Normalizza(Copy(Name, 1, Punto - 1)), Target) and (Target.Kind in [mePackage, meTable, meView]);
@@ -808,11 +875,209 @@ begin
   if Right.X <= Left.X then
     Exit;
 
-  Canvas.Pen.Color := FLinkColor;
+  Canvas.Pen.Color := EffectiveLinkColor;
   Canvas.Pen.Width := 1;
   Canvas.Pen.Style := psSolid;
   Canvas.MoveTo(Left.X, Y);
   Canvas.LineTo(Right.X, Y);
+end;
+
+// ---------------------------------------------------------------------------
+// Colori sempre visibili
+// ---------------------------------------------------------------------------
+
+// Luminosità percepita, da 0 a 255.
+function Brightness(Color: TColor): Integer;
+begin
+  Color := ColorToRGB(Color);
+  Result := (GetRValue(Color) * 299 + GetGValue(Color) * 587 + GetBValue(Color) * 114) div 1000;
+end;
+
+// Colore a Percent per cento del primo e il resto del secondo.
+function MixColors(First, Second: TColor; Percent: Integer): TColor;
+begin
+  First := ColorToRGB(First);
+  Second := ColorToRGB(Second);
+  Result := RGB((GetRValue(First) * Percent + GetRValue(Second) * (100 - Percent)) div 100,
+    (GetGValue(First) * Percent + GetGValue(Second) * (100 - Percent)) div 100,
+    (GetBValue(First) * Percent + GetBValue(Second) * (100 - Percent)) div 100);
+end;
+
+// Nome che il colorizzatore riconosce come parola: senza virgolette, fatto
+// di lettere, cifre e _ (il $ di Firebird spezzerebbe la parola).
+function IsPlainName(const Name: string): Boolean;
+var
+  Index: Integer;
+begin
+  Result := (Name <> '') and CharInSet(Name[1], ['A' .. 'Z']);
+
+  if not Result then
+    Exit;
+
+  for Index := 2 to Length(Name) do
+    if not CharInSet(Name[Index], ['A' .. 'Z', '0' .. '9', '_']) then
+      Exit(False);
+end;
+
+function TzFbSqlLinks.SqlHighlighter: TSynSQLSyn;
+begin
+  Result := nil;
+
+  if Assigned(FEditor) and (FEditor.Highlighter is TSynSQLSyn) then
+    Result := TSynSQLSyn(FEditor.Highlighter);
+end;
+
+function TzFbSqlLinks.EffectiveLinkColor: TColor;
+const
+  // differenza di luminosità sotto la quale il colore non si legge
+  MinimumContrast = 90;
+var
+  Background: TColor;
+begin
+  Result := ColorToRGB(FLinkColor);
+
+  if not Assigned(FEditor) then
+    Exit;
+
+  Background := ColorToRGB(FEditor.Color);
+
+  if Abs(Brightness(Result) - Brightness(Background)) >= MinimumContrast then
+    Exit;
+
+  // sugli sfondi scuri il blu dei collegamenti sparisce, e il testo degli
+  // skin scuri è spesso azzurro: un arancio chiaro si distingue da tutti e
+  // due. Sugli sfondi chiari un blu scuro
+  if Brightness(Background) < 128 then
+    Result := RGB(255, 184, 108)
+  else
+    Result := RGB(0, 70, 160);
+end;
+
+procedure TzFbSqlLinks.RequestHighlight;
+begin
+  FHighlightPending := True;
+
+  if Assigned(FEditor) and FEditor.HandleAllocated then
+    FEditor.Invalidate;
+end;
+
+procedure TzFbSqlLinks.UpdateHighlightNames;
+var
+  Highlighter: TSynSQLSyn;
+  Names: TStringList;
+  Key: string;
+begin
+  Highlighter := SqlHighlighter;
+
+  if not Assigned(Highlighter) then
+    Exit;
+
+  Names := TStringList.Create;
+  try
+    if FColorNames then
+    begin
+      if not FIndexValid then
+        BuildIndex;
+
+      for Key in FIndex.Keys do
+        if IsPlainName(Key) then
+          Names.Add(Key);
+    end;
+
+    // a lista uguale non si tocca: assegnarla rifà tutte le parole
+    // chiave del colorizzatore e ridisegna l'editor
+    if Names.Count = Highlighter.TableNames.Count then
+    begin
+      Names.Sorted := True;
+
+      if Names.Equals(Highlighter.TableNames) then
+        Exit;
+    end;
+
+    Names.Sorted := True;
+    Highlighter.TableNames := Names;
+  finally
+    FreeAndNil(Names);
+  end;
+end;
+
+procedure TzFbSqlLinks.ApplyHighlight;
+var
+  Highlighter: TSynSQLSyn;
+  Background, Text: TColor;
+begin
+  Highlighter := SqlHighlighter;
+
+  if not Assigned(Highlighter) then
+    Exit;
+
+  if FHighlightPending then
+  begin
+    FHighlightPending := False;
+    UpdateHighlightNames;
+  end;
+
+  Background := ColorToRGB(FEditor.Color);
+  Text := ColorToRGB(FEditor.Font.Color);
+
+  if (Background = FAppliedBackground) and (Text = FAppliedText) and (FLinkColor = FAppliedLinkColor) then
+    Exit;
+
+  FAppliedBackground := Background;
+  FAppliedText := Text;
+  FAppliedLinkColor := FLinkColor;
+
+  if FColorNames then
+    Highlighter.TableNameAttri.Foreground := EffectiveLinkColor
+  else
+    Highlighter.TableNameAttri.Foreground := clNone;
+
+  // stesso carattere a larghezza fissa dell'editor: cambiano solo stile e
+  // colore, a metà fra testo e sfondo, leggibile su chiaro e su scuro
+  if FMutedComments then
+  begin
+    Highlighter.CommentAttri.Style := [fsItalic];
+    Highlighter.CommentAttri.Foreground := MixColors(Text, Background, 55);
+  end;
+end;
+
+procedure TzFbSqlLinks.SetColorNames(const Value: Boolean);
+begin
+  if FColorNames = Value then
+    Exit;
+
+  FColorNames := Value;
+  // i colori si riapplicano al prossimo disegno
+  FAppliedLinkColor := clNone;
+  RequestHighlight;
+end;
+
+procedure TzFbSqlLinks.SetMutedComments(const Value: Boolean);
+var
+  Highlighter: TSynSQLSyn;
+begin
+  if FMutedComments = Value then
+    Exit;
+
+  FMutedComments := Value;
+  FAppliedLinkColor := clNone;
+
+  // senza attenuazione il commento torna come lo fa il colorizzatore
+  Highlighter := SqlHighlighter;
+
+  if not Value and Assigned(Highlighter) then
+    Highlighter.CommentAttri.Foreground := clNone;
+
+  RequestHighlight;
+end;
+
+procedure TzFbSqlLinks.SetLinkColor(const Value: TColor);
+begin
+  if FLinkColor = Value then
+    Exit;
+
+  FLinkColor := Value;
+  RequestHighlight;
 end;
 
 // ---------------------------------------------------------------------------

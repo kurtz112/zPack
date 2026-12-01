@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-09-08
+// Ultima modifica: 2026-11-17
 // ---------------------------------------------------------------------------
 unit zNet.Tls;
 
@@ -70,6 +70,23 @@ type
     function ToString: string;
   end;
 
+  const
+  // Porta SMTP di sottomissione: il server parte in chiaro e passa al TLS con
+  // il comando STARTTLS (modalita' esplicita), non cifra dal primo byte.
+  PORTA_SMTP_SOTTOMISSIONE = 587;
+
+// Sceglie il codice della modalita' TLS dell'invio SMTP ('I', 'E', 'R', 'N',
+// gli stessi che legge TIdUseTLSHelper.FromString) dal valore del parametro
+// SMTP_SSL e dalla porta. Funzione pura: non apre connessioni.
+//   'S' (o 's'): cifratura richiesta, modalita' scelta dalla porta:
+//                587 = 'E' (STARTTLS), ogni altra porta = 'I' (TLS implicito,
+//                come prima di questa funzione);
+//   'I', 'E', 'R' (anche minuscoli): modalita' scelta a mano, vale su
+//                qualunque porta ('R' = STARTTLS obbligatorio);
+//   ogni altro valore, vuoto compreso: nessuna cifratura 'N', come prima.
+function ModalitaTlsSmtp(const ImpostazioneSsl: string; Porta: Integer): string;
+
+type
   // Firma della funzione che costruisce l'handler concreto.
   // Proprietario: componente che possiede l'handler (di norma il client Indy).
   // VerificaCertificato: True = il certificato del server viene controllato;
@@ -250,6 +267,25 @@ begin
       [string.Join(', ', ElencoProviderTlsRegistrati)]);
 
   Result := ProviderRegistrati[IndiceProviderSelezionato].CreaIOHandler(Proprietario, Versione, VerificaCertificato);
+end;
+
+function ModalitaTlsSmtp(const ImpostazioneSsl: string; Porta: Integer): string;
+var
+  Testo: string;
+begin
+  Testo := ImpostazioneSsl.Trim.ToUpper;
+
+  if Testo = 'S' then
+  begin
+    if Porta = PORTA_SMTP_SOTTOMISSIONE then
+      Exit('E');
+    Exit('I');
+  end;
+
+  if (Testo = 'I') or (Testo = 'E') or (Testo = 'R') then
+    Exit(Testo);
+
+  Result := 'N';
 end;
 
 { TzTlsVersioneHelper }

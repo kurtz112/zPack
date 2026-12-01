@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-15
+// Ultima modifica: 2026-11-17
 // ---------------------------------------------------------------------------
 unit zFb.ScriptPanel;
 
@@ -42,7 +42,7 @@ unit zFb.ScriptPanel;
 // un .dfm l'IDE lo riappiattisce (nota di zFbScript.Scheda), e un pannello
 // creato da codice si ospita uguale in una figlia MDI e in una scheda.
 //
-// Il pannello si abbona da se' agli avvisi della sessione (Subscribe): il
+// Il pannello si abbona da sé agli avvisi della sessione (Subscribe): il
 // completamento dell'editor e l'albero seguono i metadati ricaricati anche
 // in un ospite che non lo fa.
 
@@ -78,6 +78,7 @@ uses
   zFb.Session,
   zFb.SqlLinks,
   zFb.ResultGrid,
+  zFb.GridServerFilter,
   zFb.Script.Structure,
   zFb.Script.Executor;
 
@@ -107,6 +108,10 @@ type
     FErrorLine: Integer;
     FOnExecuted: TNotifyEvent;
     FOnExecutionStart: TNotifyEvent;
+    FOnExecutionEnd: TNotifyEvent;
+    // vero dopo un salvataggio o una cancellazione nella scheda Dati non
+    // ancora confermati né annullati da questo pannello (rilascio 041)
+    FPendingChanges: Boolean;
 
     // albero della struttura
     FTree: TcxTreeList;
@@ -152,6 +157,9 @@ type
 
     // SELECT singola, piano e statistiche
     FDataSet: TzFbDataSet;
+    // transazione di lettura propria della SELECT singola (rilascio 040):
+    // si chiude prima di ogni esecuzione, senza toccare quella della sessione
+    FDataTransaction: TFDTransaction;
     FMonitorQuery: TFDQuery;
     FMonitorTransaction: TFDTransaction;
     FLastMilliseconds: Int64;
@@ -182,6 +190,10 @@ type
     procedure TreeFocusedNodeChanged(Sender: TcxCustomTreeList; APrevFocusedNode, AFocusedNode: TcxTreeListNode);
     procedure TreeDblClick(Sender: TObject);
     procedure TreeKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
+    procedure TreeEnter(Sender: TObject);
+    // la struttura rifatta subito se il testo è cambiato dall'ultima volta
+    // (rilascio 042)
+    procedure EnsureStructure;
     procedure TreeContentStyle(Sender: TcxCustomTreeList; AColumn: TcxTreeListColumn; ANode: TcxTreeListNode; var AStyle: TcxStyle);
     procedure TreeMenuPopup(Sender: TObject);
     procedure MenuGoToLineClick(Sender: TObject);
@@ -209,6 +221,24 @@ type
     procedure MessageDblClick(Sender: TcxCustomGridTableView; ACellViewInfo: TcxGridTableDataCellViewInfo; AButton: TMouseButton; AShift: TShiftState;
       var AHandled: Boolean);
 
+    // SELECT singola modificabile (rilascio 040): la tabella, se la SELECT ne
+    // legge una sola senza join, raggruppamenti né unioni
+    procedure DataSetAfterOpen(DataSet: TDataSet);
+    procedure DataSetAfterChange(DataSet: TDataSet);
+    // filtro e ordinamento della scheda Dati sul server chiedono qui prima di
+    // rileggere (rilascio 043): con Annulla non cambiano
+    procedure FilterReloadQuery(Sender: TObject; var Allowed: Boolean);
+    // oggetti toccati dalle istruzioni DDL dello script, riletti nel modello
+    // della sessione perché l'albero degli oggetti li veda (rilascio 040)
+    procedure ReloadChangedObjects(const Text: string);
+    // Modifica (2026-11-17, rilascio 043): letture aperte. Prima di un DDL le
+    // altre finestre della sessione chiudono la lettura dell'oggetto
+    // (TzFbSession.ReleaseData); il pannello, iscritto alla sessione, chiude
+    // la sua quando il DDL lo chiede un'altra finestra
+    function ReleaseDataForDdl(const Text: string): Boolean;
+    function ReleaseDataQuery(const ObjectType, ObjectName, Reason: string): Boolean;
+    procedure CloseData;
+
     procedure ReadPlanAndStatistics;
     procedure ShowStatistics(const PageReads, PageWrites, PageFetches, PageMarks, SequentialReads, IndexedReads: Int64; const Available: Boolean);
 
@@ -216,6 +246,8 @@ type
     procedure SetResultsHeight(const Value: Integer);
     function GetStructureWidth: Integer;
     procedure SetStructureWidth(const Value: Integer);
+    function GetStructureVisible: Boolean;
+    procedure SetStructureVisible(const Value: Boolean);
     function GetResultCount: Integer;
   protected
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
@@ -224,7 +256,7 @@ type
     constructor Create(aOwner: TComponent); override;
     destructor Destroy; override;
 
-    // F9 dell'editor: la selezione se c'e', altrimenti tutto il testo
+    // F9 dell'editor: la selezione se c'è, altrimenti tutto il testo
     procedure Execute;
 
     // Rilegge piano e statistiche dell'ultima istruzione e mostra il piano
@@ -233,12 +265,29 @@ type
     procedure SetSQL(const SQL: string; const ExecuteNow: Boolean = False);
     procedure GoToLine(const Line: Integer);
 
-    // Il testo da eseguire: la selezione se c'e', altrimenti tutto.
-    // StartLine e' la riga dell'editor da cui comincia.
+    // Il testo da eseguire: la selezione se c'è, altrimenti tutto.
+    // StartLine è la riga dell'editor da cui comincia.
     function TextToExecute(out StartLine: Integer; out SelectionOnly: Boolean): string;
 
     // Ricostruisce subito l'albero della struttura
     procedure RefreshStructure;
+
+    // Modifica (2026-11-17, rilascio 041): le modifiche della scheda Dati
+    // restano in sospeso nella transazione di scrittura della sessione
+    // finché l'ospite non le conferma o le annulla. Confermare e annullare
+    // valgono per tutta la transazione della sessione, anche per le modifiche
+    // fatte in altre finestre; DiscardChanges rilegge la scheda Dati, che
+    // mostrerebbe ancora i valori scritti
+    procedure ConfirmChanges;
+    procedure DiscardChanges;
+
+    // Modifica (2026-11-17, rilascio 042): con modifiche della scheda Dati in
+    // sospeso (o una riga in modifica) chiede se confermarle o annullarle
+    // prima di un'esecuzione, che rilegge sulla transazione del pannello e
+    // mostrerebbe i valori già confermati. Falso se l'utente sceglie di non
+    // eseguire; vero senza domanda se non c'è niente in sospeso
+    function ResolvePendingChanges: Boolean;
+    function HasPendingChanges: Boolean;
 
     property Session: TzFbSession read FSession write SetSession;
     property Editor: TFrameEditor_Sql read FEditor;
@@ -248,13 +297,22 @@ type
     // cursore della SELECT singola (scheda Dati)
     property DataSet: TzFbDataSet read FDataSet;
     property Executing: Boolean read FExecuting;
+    // salvataggi o cancellazioni della scheda Dati non ancora confermati
+    property PendingChanges: Boolean read FPendingChanges;
     property State: TzFbScriptPanelState read FState;
     property ResultCount: Integer read GetResultCount;
     property ResultsHeight: Integer read GetResultsHeight write SetResultsHeight;
     property StructureWidth: Integer read GetStructureWidth write SetStructureWidth;
+    // Albero della struttura a lato dell'editor, con il suo divisore:
+    // l'ospite lo mostra o lo nasconde (in zFbExpert un pulsante a stato)
+    property StructureVisible: Boolean read GetStructureVisible write SetStructureVisible;
     property OnExecuted: TNotifyEvent read FOnExecuted write FOnExecuted;
     // all'avvio di uno script, prima della prima istruzione
     property OnExecutionStart: TNotifyEvent read FOnExecutionStart write FOnExecutionStart;
+    // a script finito, riuscito o no, prima dell'esito (rilascio 041): durante
+    // lo script gli aggiornamenti delle azioni non girano, e l'ospite spegne
+    // qui il comando di interruzione acceso da OnExecutionStart
+    property OnExecutionEnd: TNotifyEvent read FOnExecutionEnd write FOnExecutionEnd;
   end;
 
 implementation
@@ -262,10 +320,12 @@ implementation
 uses
   Winapi.Windows,
   System.Diagnostics,
+  System.UITypes,
   System.StrUtils,
   System.Variants,
   System.Actions,
   Vcl.ActnList,
+  Vcl.Dialogs,
   Vcl.Forms,
   Vcl.StdCtrls,
   FireDAC.Stan.Intf,
@@ -279,6 +339,8 @@ uses
   cxDataStorage,
   cxTextEdit,
   zdx,
+  zMsg,
+  zFb.SqlNames,
   zFb.SqlFormatter,
   zFb.Script.Splitter;
 
@@ -299,7 +361,7 @@ const
 
   // Marcatore inserito in un commento dell'istruzione di monitoraggio: serve
   // a escludere dal risultato l'istruzione stessa, che al momento della
-  // lettura e' l'ultima preparata sulla connessione.
+  // lettura è l'ultima preparata sulla connessione.
   MonitorMarker = 'zFb-piano';
 
   SqlPlanAndStatistics = '/* ' + MonitorMarker + ' */ ' + //
@@ -320,6 +382,323 @@ const
     '    AND NOT (MON$STATEMENTS.MON$SQL_TEXT LIKE ''%' + MonitorMarker + '%'') ' + //
     'ORDER BY ' + //
     '    MON$STATEMENTS.MON$STATEMENT_ID DESC';
+
+// ---------------------------------------------------------------------------
+// Lettura delle parole di un'istruzione (rilascio 040)
+// ---------------------------------------------------------------------------
+
+type
+  // una parola dell'istruzione: identificatore, parola chiave o segno; Quoted
+  // per un identificatore fra virgolette, Depth le parentesi che la
+  // contengono
+  TzFbSqlWord = record
+    Text: string;
+    Quoted: Boolean;
+    Depth: Integer;
+  end;
+
+  TzFbSqlWords = TArray<TzFbSqlWord>;
+
+function IsWordChar(Character: Char): Boolean;
+begin
+  Result := CharInSet(Character, ['A' .. 'Z', 'a' .. 'z', '0' .. '9', '_', '$']) or (Character > #127);
+end;
+
+// Le prime Maximum parole: commenti e spazi saltati, stringhe ridotte a un
+// apice, identificatori fra virgolette senza le virgolette (Quoted vero),
+// ogni segno una parola a sé.
+function ReadSqlWords(const Sql: string; Maximum: Integer): TzFbSqlWords;
+var
+  Words: TList<TzFbSqlWord>;
+  Position, Size, Start, Depth: Integer;
+  Word: TzFbSqlWord;
+begin
+  Words := TList<TzFbSqlWord>.Create;
+  try
+    Size := Length(Sql);
+    Position := 1;
+    Depth := 0;
+
+    while (Position <= Size) and (Words.Count < Maximum) do
+    begin
+      Word.Text := '';
+      Word.Quoted := False;
+      Word.Depth := Depth;
+
+      if CharInSet(Sql[Position], [' ', #9, #10, #13, #12]) then
+      begin
+        Inc(Position);
+        Continue;
+      end
+      else if (Sql[Position] = '-') and (Position < Size) and (Sql[Position + 1] = '-') then
+      begin
+        while (Position <= Size) and not CharInSet(Sql[Position], [#10, #13]) do
+          Inc(Position);
+
+        Continue;
+      end
+      else if (Sql[Position] = '/') and (Position < Size) and (Sql[Position + 1] = '*') then
+      begin
+        Inc(Position, 2);
+
+        while (Position < Size) and not((Sql[Position] = '*') and (Sql[Position + 1] = '/')) do
+          Inc(Position);
+
+        Inc(Position, 2);
+        Continue;
+      end
+      else if CharInSet(Sql[Position], ['''', '"']) then
+      begin
+        Word.Quoted := Sql[Position] = '"';
+        Start := Position;
+        Inc(Position);
+
+        while Position <= Size do
+        begin
+          if Sql[Position] = Sql[Start] then
+          begin
+            if (Position < Size) and (Sql[Position + 1] = Sql[Start]) then
+            begin
+              if Word.Quoted then
+                Word.Text := Word.Text + '"';
+
+              Inc(Position, 2);
+              Continue;
+            end;
+
+            Break;
+          end;
+
+          if Word.Quoted then
+            Word.Text := Word.Text + Sql[Position];
+
+          Inc(Position);
+        end;
+
+        Inc(Position);
+
+        if not Word.Quoted then
+          Word.Text := '''';
+      end
+      else if IsWordChar(Sql[Position]) then
+      begin
+        Start := Position;
+
+        while (Position <= Size) and IsWordChar(Sql[Position]) do
+          Inc(Position);
+
+        Word.Text := Copy(Sql, Start, Position - Start);
+      end
+      else
+      begin
+        Word.Text := Sql[Position];
+        Inc(Position);
+
+        if Word.Text = '(' then
+          Inc(Depth)
+        else if Word.Text = ')' then
+        begin
+          Dec(Depth);
+          Word.Depth := Depth;
+        end;
+      end;
+
+      Words.Add(Word);
+    end;
+
+    Result := Words.ToArray;
+  finally
+    FreeAndNil(Words);
+  end;
+end;
+
+function WordAt(const Words: TzFbSqlWords; Index: Integer): string;
+begin
+  if (Index >= 0) and (Index < Length(Words)) and not Words[Index].Quoted then
+    Result := UpperCase(Words[Index].Text)
+  else
+    Result := '';
+end;
+
+// Nome dell'oggetto come lo conosce Firebird: fra virgolette com'è scritto,
+// senza in maiuscolo.
+function ObjectNameAt(const Words: TzFbSqlWords; Index: Integer): string;
+begin
+  Result := '';
+
+  if (Index < 0) or (Index >= Length(Words)) then
+    Exit;
+
+  if Words[Index].Quoted then
+    Result := Words[Index].Text
+  else if IsWordChar(Words[Index].Text[1]) then
+    Result := UpperCase(Words[Index].Text);
+end;
+
+function IsOneOf(const Word: string; const Values: array of string): Boolean;
+var
+  Value: string;
+begin
+  Result := False;
+
+  for Value in Values do
+    if Word = Value then
+      Exit(True);
+end;
+
+// La tabella di una SELECT che ne legge una sola: niente join, niente
+// tabelle separate da virgola, niente DISTINCT, GROUP BY, HAVING, UNION né
+// CTE (WITH), e una tabella e non una procedura (nome seguito da
+// parentesi). Vuoto negli altri casi, che restano in sola lettura.
+// WithoutClauses è vero se dopo la tabella non c'è altro (nessuna WHERE,
+// ORDER BY, ROWS, PLAN): allora il filtro sul server può aggiungere WHERE e
+// ORDER BY in coda.
+function EditableTable(const Sql: string; out WithoutClauses: Boolean): string;
+const
+  // parole che dopo la tabella chiudono la FROM
+  Clauses: array [0 .. 7] of string = ('WHERE', 'ORDER', 'PLAN', 'ROWS', 'FOR', 'OFFSET', 'FETCH', 'WITH');
+var
+  Words: TzFbSqlWords;
+  Index, FromIndex, Next: Integer;
+  Word: string;
+begin
+  Result := '';
+  WithoutClauses := False;
+
+  Words := ReadSqlWords(Sql, MaxInt);
+
+  if WordAt(Words, 0) <> 'SELECT' then
+    Exit;
+
+  if IsOneOf(WordAt(Words, 1), ['DISTINCT']) then
+    Exit;
+
+  FromIndex := -1;
+
+  for Index := 1 to Length(Words) - 1 do
+  begin
+    if Words[Index].Depth > 0 then
+      Continue;
+
+    Word := WordAt(Words, Index);
+
+    if IsOneOf(Word, ['UNION', 'GROUP', 'HAVING', 'JOIN', 'WINDOW', 'INTERSECT', 'EXCEPT']) then
+      Exit;
+
+    if (Word = 'FROM') and (FromIndex < 0) then
+      FromIndex := Index;
+  end;
+
+  if FromIndex < 0 then
+    Exit;
+
+  Next := FromIndex + 1;
+  Result := ObjectNameAt(Words, Next);
+
+  if Result = '' then
+    Exit;
+
+  Inc(Next);
+
+  // procedura selezionabile o tabella derivata
+  if (Next < Length(Words)) and (Words[Next].Text = '(') and not Words[Next].Quoted then
+    Exit('');
+
+  // alias, con o senza AS
+  if WordAt(Words, Next) = 'AS' then
+    Inc(Next, 2)
+  else if (Next < Length(Words)) and (Words[Next].Quoted or (IsWordChar(Words[Next].Text[1]) and not IsOneOf(WordAt(Words, Next), Clauses))) then
+    Inc(Next);
+
+  // fine dell'istruzione, punto e virgola compreso
+  if (Next >= Length(Words)) or ((Words[Next].Text = ';') and (Next = Length(Words) - 1)) then
+  begin
+    WithoutClauses := True;
+    Exit;
+  end;
+
+  // dopo la tabella solo una clausola: una virgola è un'altra tabella
+  if not IsOneOf(WordAt(Words, Next), Clauses) then
+    Result := '';
+end;
+
+// L'oggetto toccato da un'istruzione DDL: falso se non è DDL. ObjectType è
+// quello di TzFbSession.ReloadObject; Recognized falso se l'istruzione è DDL
+// ma l'oggetto non si sa (DROP INDEX, COMMENT ON PARAMETER, tipi che il
+// modello non ha), e allora va riletto il modello intero.
+function DdlObject(const Statement: string; out ObjectType, ObjectName: string; out Recognized: Boolean): Boolean;
+var
+  Words: TzFbSqlWords;
+  Action, Kind: string;
+  Index: Integer;
+begin
+  ObjectType := '';
+  ObjectName := '';
+  Recognized := False;
+
+  Words := ReadSqlWords(Statement, 40);
+  Action := WordAt(Words, 0);
+  Index := 1;
+
+  if (Action = 'CREATE') and (WordAt(Words, 1) = 'OR') and IsOneOf(WordAt(Words, 2), ['ALTER', 'REPLACE']) then
+    Index := 3
+  else if Action = 'DECLARE' then
+  begin
+    // DECLARE EXTERNAL FUNCTION (UDF) e DECLARE FILTER
+    if WordAt(Words, 1) = 'EXTERNAL' then
+      Index := 2;
+  end
+  else if Action = 'COMMENT' then
+  begin
+    if WordAt(Words, 1) <> 'ON' then
+      Exit(False);
+
+    Index := 2;
+  end
+  else if not IsOneOf(Action, ['CREATE', 'ALTER', 'RECREATE', 'DROP']) then
+    Exit(False);
+
+  Result := True;
+
+  // prima del tipo: GLOBAL TEMPORARY TABLE, UNIQUE e il verso dell'indice
+  while IsOneOf(WordAt(Words, Index), ['GLOBAL', 'TEMPORARY', 'UNIQUE', 'ASC', 'ASCENDING', 'DESC', 'DESCENDING']) do
+    Inc(Index);
+
+  Kind := WordAt(Words, Index);
+  Inc(Index);
+
+  if (Kind = 'PACKAGE') and (WordAt(Words, Index) = 'BODY') then
+    Inc(Index);
+
+  if IsOneOf(Kind, ['TABLE', 'VIEW', 'PROCEDURE', 'FUNCTION', 'DOMAIN', 'PACKAGE', 'TRIGGER', 'EXCEPTION', 'ROLE']) then
+    ObjectType := Kind
+  else if IsOneOf(Kind, ['SEQUENCE', 'GENERATOR']) then
+    ObjectType := 'SEQUENCE'
+  else if (Kind = 'COLUMN') and (Action = 'COMMENT') then
+    // COMMENT ON COLUMN TABELLA.CAMPO: si rilegge la tabella
+    ObjectType := 'TABLE'
+  else if (Kind = 'INDEX') and (Action = 'CREATE') then
+  begin
+    // CREATE INDEX NOME ON TABELLA (...): si rilegge la tabella
+    Inc(Index);
+
+    if WordAt(Words, Index) <> 'ON' then
+      Exit;
+
+    Inc(Index);
+    ObjectType := 'TABLE';
+  end
+  else if IsOneOf(Kind, ['USER', 'DATABASE', 'MAPPING', 'SHADOW', 'STATISTICS']) then
+  begin
+    // non stanno nel modello: niente da rileggere
+    Exit(False);
+  end
+  else
+    Exit;
+
+  ObjectName := ObjectNameAt(Words, Index);
+  Recognized := ObjectName <> '';
+end;
 
 // ---------------------------------------------------------------------------
 // TzFbScriptResult
@@ -362,10 +741,10 @@ begin
   FStyleBold.Font.Style := [fsBold];
   // qualificato: anche cxEdit dichiara un svFont, di un altro tipo
   FStyleBold.AssignedValues := FStyleBold.AssignedValues + [cxStyles.svFont];
+  // il colore lo dà lo skin a ogni disegno (TreeContentStyle, rilascio 040)
   FStyleLink := FStyles.CreateItem(TcxStyle) as TcxStyle;
-  FStyleLink.TextColor := clHotLight;
 
-  // creata prima dell'editor, cosi' il pannello la libera dopo di lui: il
+  // creata prima dell'editor, così il pannello la libera dopo di lui: il
   // frame la guarda ma non la possiede. Senza raccolta il frame va in
   // access violation su Ctrl+Spazio dopo un "NOME." (nota di zFbScript)
   FEmptyMetadata := TzMetadata.Create(Self);
@@ -383,7 +762,7 @@ end;
 destructor TzFbScriptPanel.Destroy;
 begin
   // il timer prima di tutto: scattando a pannello mezzo distrutto
-  // toccherebbe l'albero gia' liberato
+  // toccherebbe l'albero già liberato
   if Assigned(FStructureTimer) then
     FStructureTimer.Enabled := False;
 
@@ -411,7 +790,7 @@ begin
   // con OnFormatSQL assegnato il frame mostra il comando Formatta (Ctrl+D)
   FEditor.OnFormatSQL := EditorFormat;
   FEditor.FormatSQL.Caption := 'Formatta';
-  FEditor.FormatSQL.Hint := 'Formatta il testo selezionato, o tutto lo script se non c''e'' selezione';
+  FEditor.FormatSQL.Hint := 'Formatta il testo selezionato, o tutto lo script se non c''è selezione';
   FEditor.FormatSQL.ImageIndex := dx.IndiceIcona('format');
   FEditor.Editor.OnSpecialLineColors := EditorLineColors;
   FEditor.Metadata := FEmptyMetadata;
@@ -449,6 +828,7 @@ begin
   FTree.OnFocusedNodeChanged := TreeFocusedNodeChanged;
   FTree.OnDblClick := TreeDblClick;
   FTree.OnKeyDown := TreeKeyDown;
+  FTree.OnEnter := TreeEnter;
 
   FColumnElement := FTree.CreateColumn;
   FColumnElement.Caption.Text := 'Struttura dello script';
@@ -493,7 +873,11 @@ begin
 
   FStructureTimer := TTimer.Create(Self);
   FStructureTimer.Enabled := False;
-  FStructureTimer.Interval := 800;
+  // Modifica (2026-11-17, rilascio 042): 300 ms invece di 800, e la struttura
+  // si rifà comunque subito quando serve (EnsureStructure: fuoco sull'albero,
+  // esecuzione). Con 800 ms l'albero restava indietro rispetto al testo
+  // appena scritto o incollato
+  FStructureTimer.Interval := 300;
   FStructureTimer.OnTimer := StructureTimerTimer;
 end;
 
@@ -520,9 +904,9 @@ begin
   FBottom.ShowCaption := False;
   FBottom.Height := MulDiv(260, CurrentPPI, 96);
 
-  // La fascia d'esito sta sopra le schede e resta visibile anche quando e'
-  // aperto un risultato: senza, con una SELECT a meta' script non si capiva
-  // se l'esecuzione era finita o si era fermata li'
+  // La fascia d'esito sta sopra le schede e resta visibile anche quando è
+  // aperto un risultato: senza, con una SELECT a metà script non si capiva
+  // se l'esecuzione era finita o si era fermata lì
   FBand := TcxLabel.Create(Self);
   FBand.Parent := FBottom;
   FBand.Align := alTop;
@@ -587,7 +971,7 @@ begin
   FMessagesView.OptionsData.Inserting := False;
   FMessagesView.OptionsData.Deleting := False;
   FMessagesView.OptionsSelection.CellSelect := False;
-  // piu' righe con Maiusc/Ctrl e Ctrl+C: copia quelle scelte
+  // più righe con Maiusc/Ctrl e Ctrl+C: copia quelle scelte
   FMessagesView.OptionsSelection.MultiSelect := True;
   FMessagesView.OptionsBehavior.CellHints := True;
   FMessagesView.Styles.OnGetContentStyle := MessageContentStyle;
@@ -615,7 +999,7 @@ begin
   FColumnMessageFile.Width := MulDiv(140, CurrentPPI, 96);
 
   // menu standard sulle intestazioni (ordinamento, adattamento, filtri);
-  // le colonne si adattano gia' da sole alla larghezza (ColumnAutoWidth)
+  // le colonne si adattano già da sole alla larghezza (ColumnAutoWidth)
   FMessagesPopup := TcxGridPopupMenu.Create(Self);
   FMessagesPopup.Grid := FMessagesGrid;
   FMessagesPopup.UseBuiltInPopupMenus := True;
@@ -641,6 +1025,7 @@ begin
   if Assigned(FSession) then
   begin
     FSession.Unsubscribe(SessionMetadataChanged);
+    FSession.UnregisterDataHolder(ReleaseDataQuery);
     FSession.RemoveFreeNotification(Self);
   end;
 
@@ -651,6 +1036,7 @@ begin
   begin
     FSession.FreeNotification(Self);
     FSession.Subscribe(SessionMetadataChanged);
+    FSession.RegisterDataHolder(ReleaseDataQuery);
     CreateSessionObjects;
   end;
 
@@ -698,6 +1084,31 @@ end;
 procedure TzFbScriptPanel.CreateSessionObjects;
 begin
   FDataSet := FSession.NewReadDataSet(Self);
+  FDataSet.AfterOpen := DataSetAfterOpen;
+  // Modifica (2026-11-17, rilascio 041): TzFbDataSet nasce con AutoCommit
+  // vero e confermava la transazione di scrittura dopo ogni Post e Delete
+  // (ConfermaAutoCommit): Conferma dell'ospite restava spento e Annulla non
+  // annullava niente. Le modifiche restano in sospeso fino a ConfirmChanges
+  // o DiscardChanges
+  FDataSet.AutoCommit := False;
+  FDataSet.AfterPost := DataSetAfterChange;
+  FDataSet.AfterDelete := DataSetAfterChange;
+  FPendingChanges := False;
+
+  // Modifica (2026-11-17, rilascio 040): la SELECT legge su una transazione
+  // sua, di sola lettura, e non su quella di lettura della sessione, che
+  // resta aperta per tutto il collegamento: provato sul banco, dopo una
+  // SELECT su una tabella il DROP TABLE della stessa dall'editor falliva con
+  // "object TABLE ... is in use" finché la transazione che l'aveva letta
+  // restava aperta. Questa si conferma prima di ogni esecuzione
+  // (PrepareExecution); le modifiche vanno sempre alla transazione di
+  // scrittura della sessione (UpdateTransaction), con Conferma e Annulla
+  FDataTransaction := TFDTransaction.Create(Self);
+  FDataTransaction.Connection := FSession.Database;
+  FDataTransaction.Options.Isolation := xiReadCommitted;
+  FDataTransaction.Options.ReadOnly := True;
+  FDataTransaction.Options.AutoCommit := False;
+  FDataSet.Transaction := FDataTransaction;
 
   FMonitorTransaction := TFDTransaction.Create(Self);
   FMonitorTransaction.Connection := FSession.Database;
@@ -722,6 +1133,7 @@ begin
   FreeAndNil(FMonitorQuery);
   FreeAndNil(FMonitorTransaction);
   FreeAndNil(FDataSet);
+  FreeAndNil(FDataTransaction);
 end;
 
 // ---------------------------------------------------------------------------
@@ -730,7 +1142,7 @@ end;
 
 procedure TzFbScriptPanel.EditorChange(Sender: TObject);
 begin
-  // un testo cambiato non e' piu' quello che ha dato l'errore
+  // un testo cambiato non è più quello che ha dato l'errore
   if FErrorLine > 0 then
   begin
     FErrorLine := 0;
@@ -821,10 +1233,10 @@ begin
 
   if Immediately then
   begin
-    if Showing then
+    if Showing and FTree.Visible then
       UpdateStructure;
   end
-  else
+  else if FTree.Visible then
     FStructureTimer.Enabled := True;
 end;
 
@@ -832,8 +1244,9 @@ procedure TzFbScriptPanel.StructureTimerTimer(Sender: TObject);
 begin
   FStructureTimer.Enabled := False;
 
-  // un pannello nascosto resta "sporco" e si aggiorna quando torna in vista
-  if Showing then
+  // un pannello (o un albero) nascosto resta "sporco" e si aggiorna quando
+  // torna in vista
+  if Showing and FTree.Visible then
     UpdateStructure;
 end;
 
@@ -841,13 +1254,26 @@ procedure TzFbScriptPanel.CMShowingChanged(var Message: TMessage);
 begin
   inherited;
 
-  if Showing and FStructureDirty and not (csDestroying in ComponentState) then
+  if Showing and FStructureDirty and FTree.Visible and not (csDestroying in ComponentState) then
     UpdateStructure;
 end;
 
 procedure TzFbScriptPanel.RefreshStructure;
 begin
   UpdateStructure;
+end;
+
+procedure TzFbScriptPanel.EnsureStructure;
+begin
+  if FStructureDirty and Showing and FTree.Visible then
+    UpdateStructure;
+end;
+
+procedure TzFbScriptPanel.TreeEnter(Sender: TObject);
+begin
+  // chi passa all'albero vuole la struttura del testo di adesso, non quella
+  // di prima della pausa del timer
+  EnsureStructure;
 end;
 
 procedure TzFbScriptPanel.UpdateStructure;
@@ -871,15 +1297,20 @@ var
   end;
 
 begin
-  FStructureDirty := False;
+  FStructureTimer.Enabled := False;
 
   // Un testo che non si riesce a dividere non deve disturbare chi scrive:
-  // l'albero resta com'era
+  // l'albero resta com'era.
+  // Modifica (2026-11-17, rilascio 042): e resta "da rifare" (prima si
+  // segnava rifatto anche quando l'analisi falliva): il prossimo cambio o il
+  // prossimo EnsureStructure ci riprovano
   try
     Nodes := AnalizzaStruttura(FEditor.SQL);
   except
     Exit;
   end;
+
+  FStructureDirty := False;
 
   FUpdatingStructure := True;
   Opened := TStringList.Create;
@@ -943,7 +1374,7 @@ begin
     end;
 
     // L'apertura si imposta ora e non alla creazione dei nodi: un nodo
-    // ancora senza figli resta chiuso. Le categorie nascono aperte (e' il
+    // ancora senza figli resta chiuso. Le categorie nascono aperte (è il
     // riepilogo che si cerca), gli oggetti chiusi.
     for Index := 0 to FTree.Root.Count - 1 do
     begin
@@ -1050,6 +1481,7 @@ end;
 procedure TzFbScriptPanel.TreeContentStyle(Sender: TcxCustomTreeList; AColumn: TcxTreeListColumn; ANode: TcxTreeListNode; var AStyle: TcxStyle);
 var
   Target: TzFbSqlLinkTarget;
+  LinkColor: TColor;
 begin
   if not Assigned(ANode) then
     Exit;
@@ -1059,7 +1491,21 @@ begin
   if ANode.Level = 0 then
     AStyle := FStyleBold
   else if (AColumn = FColumnElement) and NodeTarget(ANode, Target) then
+  begin
+    // Modifica (2026-11-17, rilascio 040): il colore dei collegamenti dello
+    // skin, letto a ogni disegno perché lo skin si cambia a programma aperto;
+    // prima era clHotLight fisso, che sugli skin scuri non si legge. Senza
+    // colore dello skin quello dei collegamenti dell'editor
+    LinkColor := FTree.LookAndFeel.Painter.DefaultHyperlinkTextColor;
+
+    if (LinkColor = clNone) or (LinkColor = clDefault) then
+      LinkColor := FLinks.EffectiveLinkColor;
+
+    if FStyleLink.TextColor <> LinkColor then
+      FStyleLink.TextColor := LinkColor;
+
     AStyle := FStyleLink;
+  end;
 end;
 
 procedure TzFbScriptPanel.TreeMenuPopup(Sender: TObject);
@@ -1096,7 +1542,7 @@ begin
 
   if not Assigned(FSession) or not FSession.Connected then
   begin
-    ShowFailure('la sessione non e'' collegata');
+    ShowFailure('la sessione non è collegata');
     Exit;
   end;
 
@@ -1105,12 +1551,31 @@ begin
   if Trim(Text) = '' then
     Exit;
 
+  // la SELECT o lo script chiudono il cursore della scheda Dati e lo
+  // rileggono sulla transazione del pannello (rilascio 042)
+  if not ResolvePendingChanges then
+    Exit;
+
+  // Modifica (2026-11-17, rilascio 043): DROP TABLE falliva con "object in
+  // use" se un'altra finestra aveva i dati della tabella caricati (la sua
+  // transazione di lettura era aperta). Prima del DDL le finestre che ne
+  // tengono i dati chiudono la lettura; con modifiche in sospeso chiedono, e
+  // Annulla ferma l'esecuzione
+  if not ReleaseDataForDdl(Text) then
+  begin
+    ShowFailure('annullato: una finestra tiene dati con modifiche non confermate');
+    Exit;
+  end;
+
+  // la struttura descrive il testo che si esegue (rilascio 042)
+  EnsureStructure;
+
   FEditor.ClearLog;
   FPlanMemo.Lines.Clear;
   FStatisticsMemo.Lines.Clear;
 
   // IsSelect del frame guarda solo la prima parola: uno script che comincia
-  // con una SELECT finirebbe intero sul cursore. La SELECT singola e' un
+  // con una SELECT finirebbe intero sul cursore. La SELECT singola è un
   // testo con una sola istruzione.
   Statements := DividiScript(Text);
 
@@ -1140,6 +1605,21 @@ begin
   FDataGrid.Detach;
   FDataSheet.TabVisible := False;
 
+  // Modifica (2026-11-17, rilascio 040): il cursore della SELECT
+  // precedente si chiude e si libera, e la sua transazione di lettura si
+  // conferma: aperti, tenevano in uso la tabella, e un DROP TABLE subito
+  // dopo dall'editor falliva con "object TABLE ... is in use" (provato sul
+  // banco). Una modifica in corso nella griglia si perde, come prima con la
+  // riapertura del cursore
+  if Assigned(FDataSet) then
+  begin
+    FDataSet.Close;
+    FDataSet.Unprepare;
+  end;
+
+  if Assigned(FDataTransaction) and FDataTransaction.Active then
+    FDataTransaction.Commit;
+
   FMessagesView.DataController.RecordCount := 0;
 
   FDescription := Description;
@@ -1150,15 +1630,42 @@ end;
 procedure TzFbScriptPanel.ExecuteSelect(const SQL: string);
 var
   Stopwatch: TStopwatch;
+  Table: string;
+  WithoutClauses: Boolean;
+  Field: TField;
+  TableFields: Integer;
+  FilterMode: TzFbModoFiltroServer;
 begin
   PrepareExecution('SELECT su ' + FSession.Caption);
   // nella griglia dei messaggi basta la prima riga dell'istruzione
   AddMessage(tmIstruzione, '', 1, Trim(SQL).Split([#13, #10])[0]);
 
+  // Modifica (2026-11-17, rilascio 040): la SELECT su una sola tabella torna
+  // modificabile (lo era nel rilascio 012). Senza TableName
+  // TzFbDataSet.SetFieldsReadOnly considera ogni campo "di un'altra tabella"
+  // (IsJoinedField confronta l'origine della colonna con TableName) e lo
+  // mette in sola lettura, come nella scheda Dati della tabella
+  // (zFbExpert.Child.Table, CaricaDati). La lettura resta sulla transazione
+  // di sola lettura del pannello (FDataTransaction) e le modifiche vanno a
+  // quella di scrittura della sessione (UpdateTransaction di
+  // NewReadDataSet): provato sul banco, leggere sulla transazione di
+  // scrittura la lasciava aperta dopo ogni SELECT, con Conferma acceso e il
+  // DROP TABLE della stessa tabella rifiutato finché non lo si premeva
+  Table := EditableTable(SQL, WithoutClauses);
+
   Stopwatch := TStopwatch.StartNew;
   try
     FDataSet.Active := False;
     FDataSet.Fields.Clear;
+    FDataSet.UpdateOptions.UpdateTableName := '';
+    // Modifica (2026-11-17, rilascio 041): con NomeSql, come l'origine che
+    // FireDAC dà alle colonne: con una tabella dal nome minuscolo
+    // ("PROVA_041_minuscola") IsJoinedField non la riconosceva e tutti i
+    // campi restavano in sola lettura (provato sul banco)
+    if Table <> '' then
+      FDataSet.TableName := TzFbSqlNames.Quote(Table)
+    else
+      FDataSet.TableName := '';
     FDataSet.SQL.Text := SQL;
     FDataSet.Active := True;
   except
@@ -1176,10 +1683,41 @@ begin
   FLastMilliseconds := Stopwatch.ElapsedMilliseconds;
   FLastRows := FDataSet.RecordCount;
 
+  // campi che vengono davvero dalla tabella: una SELECT COUNT(*) FROM T
+  // passa il riconoscimento ma non ha niente da modificare
+  TableFields := 0;
+
+  if Table <> '' then
+    for Field in FDataSet.Fields do
+      if not Field.ReadOnly and not FDataSet.IsJoinedField(Field) then
+        Inc(TableFields);
+
   FDataGrid.Attach(FDataSet);
-  // la modificabilita' la dichiara il cursore Firebird, non una
-  // configurazione salvata: su una query estemporanea e' l'unica fonte
-  FDataGrid.SetEditing(FDataSet.CanInsert, FDataSet.CanUpdate, FDataSet.CanDelete);
+
+  // la modificabilità la dichiara il cursore Firebird, non una
+  // configurazione salvata: su una query estemporanea è l'unica fonte. Join,
+  // raggruppamenti e unioni restano in sola lettura
+  if TableFields > 0 then
+    FDataGrid.SetEditing(FDataSet.CanInsert, FDataSet.CanUpdate, FDataSet.CanDelete)
+  else
+    FDataGrid.SetEditing(False, False, False);
+
+  // filtri e ordinamento della griglia sul server (2026-11-16): una SELECT
+  // libera si avvolge in una tabella derivata (zFb.GridServerFilter), con la
+  // tabella da aggiornare detta a FireDAC; una SELECT ... FROM <tabella>
+  // senza clausole riceve WHERE e ORDER BY in coda, come la scheda Dati
+  // della tabella. Le schede "Riga N" restano in memoria
+  if (TableFields > 0) and WithoutClauses then
+    FilterMode := mfsWherePrincipale
+  else
+    FilterMode := mfsAvvolgiSql;
+
+  FDataGrid.AttivaFiltroServer(FDataSet, SQL, FilterMode);
+
+  // Modifica (2026-11-17, rilascio 043): prima filtro e ordinamento
+  // rileggevano senza chiedere anche con modifiche in sospeso
+  if Assigned(FDataGrid.FiltroServer) then
+    FDataGrid.FiltroServer.OnConsentiRilettura := FilterReloadQuery;
   FDataSheet.TabVisible := True;
   FPages.ActivePage := FDataSheet;
 
@@ -1188,6 +1726,278 @@ begin
   SetState(spsSucceeded);
 
   ReadPlanAndStatistics;
+end;
+
+procedure TzFbScriptPanel.DataSetAfterOpen(DataSet: TDataSet);
+var
+  Field: TField;
+  Dot: Integer;
+begin
+  // come DatiDopoApertura di zFbExpert.Child.Table: TzFbDataSet scrive in
+  // Field.Origin TABELLA.CAMPO, e FireDAC usa Origin come nome di colonna
+  // nell'UPDATE che genera. Con una sola tabella basta il nome della
+  // colonna; vale a ogni apertura, anche a quelle del filtro sul server.
+  // Fra virgolette quando non è un identificatore semplice in maiuscolo
+  // (NomeSql): provato sul banco, con "minuscola" FireDAC scriveva
+  // UPDATE ... SET minuscola = ... e Firebird rispondeva Column unknown
+  // MINUSCOLA
+  if FDataSet.TableName = '' then
+    Exit;
+
+  for Field in DataSet.Fields do
+  begin
+    Dot := Field.Origin.LastIndexOf('.');
+
+    if Dot > 0 then
+      Field.Origin := TzFbSqlNames.Quote(Field.Origin.Substring(Dot + 1));
+  end;
+end;
+
+procedure TzFbScriptPanel.DataSetAfterChange(DataSet: TDataSet);
+begin
+  FPendingChanges := True;
+end;
+
+procedure TzFbScriptPanel.FilterReloadQuery(Sender: TObject; var Allowed: Boolean);
+begin
+  Allowed := True;
+
+  if not HasPendingChanges then
+    Exit;
+
+  case ConfirmYesNoCancel('Le modifiche ai dati fatte in questo editor non sono confermate: filtrando o ordinando si rilegge, e si vedrebbero i valori già confermati. Confermarle prima di rileggere?' +
+    sLineBreak + sLineBreak + 'Sì conferma e No annulla tutte le modifiche in sospeso della sessione, anche quelle fatte in altre finestre; Annulla lascia filtro e ordinamento come erano.',
+    mtConfirmation) of
+    mrYes:
+      ConfirmChanges;
+    mrNo:
+      DiscardChanges;
+  else
+    Allowed := False;
+  end;
+end;
+
+procedure TzFbScriptPanel.ConfirmChanges;
+begin
+  if not Assigned(FSession) or not FSession.Connected then
+    Exit;
+
+  if Assigned(FDataSet) and (FDataSet.State in [dsEdit, dsInsert]) then
+    FDataSet.Post;
+
+  FSession.Commit;
+  FPendingChanges := False;
+end;
+
+procedure TzFbScriptPanel.DiscardChanges;
+begin
+  if not Assigned(FSession) or not FSession.Connected then
+    Exit;
+
+  if Assigned(FDataSet) and (FDataSet.State in [dsEdit, dsInsert]) then
+    FDataSet.Cancel;
+
+  FSession.Rollback;
+  FPendingChanges := False;
+
+  // la lettura è sulla transazione propria del pannello, read committed:
+  // rilette, le righe tornano quelle del database
+  if Assigned(FDataSet) and FDataSet.Active then
+    FDataSet.Refresh;
+end;
+
+function TzFbScriptPanel.HasPendingChanges: Boolean;
+begin
+  Result := Assigned(FSession) and FSession.Connected and Assigned(FDataSet) and
+    ((FDataSet.State in [dsEdit, dsInsert]) or (FPendingChanges and FSession.WriteTransaction.Active));
+end;
+
+function TzFbScriptPanel.ResolvePendingChanges: Boolean;
+begin
+  Result := True;
+
+  if not HasPendingChanges then
+    Exit;
+
+  case ConfirmYesNoCancel('Le modifiche ai dati fatte in questo editor non sono confermate: rileggendo ora si vedrebbero i valori già confermati. Confermarle prima di eseguire?' +
+    sLineBreak + sLineBreak + 'Sì conferma e No annulla tutte le modifiche in sospeso della sessione, anche quelle fatte in altre finestre; Annulla non esegue.',
+    mtConfirmation) of
+    mrYes:
+      ConfirmChanges;
+    mrNo:
+      DiscardChanges;
+  else
+    Result := False;
+  end;
+end;
+
+function TzFbScriptPanel.ReleaseDataForDdl(const Text: string): Boolean;
+var
+  Statements: TzFbIstruzioniScript;
+  Index: Integer;
+  ObjectType, ObjectName: string;
+  Recognized, Everything: Boolean;
+  Done: TDictionary<string, Boolean>;
+  Key: string;
+begin
+  Result := True;
+
+  if not Assigned(FSession) or not FSession.Connected then
+    Exit;
+
+  Statements := DividiScript(Text);
+  Everything := False;
+
+  Done := TDictionary<string, Boolean>.Create;
+  try
+    for Index := 0 to Length(Statements) - 1 do
+    begin
+      if not DdlObject(Statements[Index].Testo, ObjectType, ObjectName, Recognized) then
+        Continue;
+
+      // DDL su un oggetto che non si riconosce (DROP INDEX, COMMENT ON
+      // PARAMETER): si chiudono tutte le letture della sessione, una volta
+      if not Recognized then
+      begin
+        Everything := True;
+        Continue;
+      end;
+
+      Key := ObjectType + '|' + ObjectName;
+
+      if Done.ContainsKey(Key) then
+        Continue;
+
+      Done.Add(Key, True);
+
+      if not FSession.ReleaseData(ObjectType, ObjectName, Format('L''editor SQL sta per eseguire DDL su %s %s.', [ObjectType, TzFbSqlNames.Quote(ObjectName)]),
+        Self) then
+        Exit(False);
+    end;
+  finally
+    FreeAndNil(Done);
+  end;
+
+  if Everything then
+    Result := FSession.ReleaseData('', '', 'L''editor SQL sta per eseguire DDL su un oggetto che non sa ricondurre a una tabella.', Self);
+end;
+
+function TzFbScriptPanel.ReleaseDataQuery(const ObjectType, ObjectName, Reason: string): Boolean;
+begin
+  Result := True;
+
+  if not Assigned(FDataSet) or not FDataSet.Active then
+    Exit;
+
+  // la SELECT del pannello può leggere qualunque cosa: si chiude quella che
+  // nomina l'oggetto (anche una vista o un join che lo legge); con l'oggetto
+  // vuoto tutte
+  if (ObjectName <> '') and not ContainsText(FDataSet.SQL.Text, ObjectName) then
+    Exit;
+
+  if HasPendingChanges then
+    case ConfirmYesNoCancel(Reason + sLineBreak + sLineBreak + 'Un editor SQL di ' + FSession.Caption +
+      ' ha i dati di una SELECT aperti, con modifiche non confermate: vanno chiusi prima. Confermare le modifiche?' + sLineBreak + sLineBreak +
+      'Sì conferma e No annulla tutte le modifiche in sospeso della sessione, anche quelle fatte in altre finestre; Annulla non esegue.', mtConfirmation) of
+      mrYes:
+        ConfirmChanges;
+      mrNo:
+        DiscardChanges;
+    else
+      Exit(False);
+    end;
+
+  CloseData;
+  Band('Dati della SELECT chiusi: ' + Reason, ColorBandWarning);
+end;
+
+procedure TzFbScriptPanel.CloseData;
+begin
+  if Assigned(FDataGrid) then
+    FDataGrid.Detach;
+
+  if Assigned(FDataSheet) then
+    FDataSheet.TabVisible := False;
+
+  if Assigned(FDataSet) then
+  begin
+    FDataSet.Close;
+    FDataSet.Unprepare;
+  end;
+
+  if Assigned(FDataTransaction) and FDataTransaction.Active then
+    FDataTransaction.Commit;
+
+  FPendingChanges := False;
+end;
+
+procedure TzFbScriptPanel.ReloadChangedObjects(const Text: string);
+var
+  Statements: TzFbIstruzioniScript;
+  Index: Integer;
+  ObjectType, ObjectName: string;
+  Recognized: Boolean;
+  Done: TDictionary<string, Boolean>;
+  Key: string;
+  WholeModel: Boolean;
+begin
+  if not Assigned(FSession) or not FSession.Connected or not Assigned(FSession.Metadata) or not FSession.Metadata.Loaded then
+    Exit;
+
+  // Modifica (2026-11-17, rilascio 040): dopo un CREATE o un DROP eseguito
+  // qui l'albero degli oggetti restava com'era, perché il pannello non
+  // avvisava la sessione. Ogni oggetto toccato da un'istruzione DDL si
+  // rilegge (ReloadObject), che avvisa gli ascoltatori: in zFbExpert la
+  // finestra principale rifà l'albero quando il numero di oggetti cambia.
+  // ReloadObject legge lo stato del database, quindi vale anche dopo un
+  // errore: con AUTODDL il DDL riuscito prima è già confermato, e un
+  // oggetto mai creato resta fuori dal modello. Se un'istruzione DDL non si
+  // riconosce (DROP INDEX, COMMENT ON PARAMETER, tipi che il modello non ha)
+  // si rilegge il modello intero, una volta sola
+  Statements := DividiScript(Text);
+  WholeModel := False;
+
+  Done := TDictionary<string, Boolean>.Create;
+  try
+    for Index := 0 to Length(Statements) - 1 do
+    begin
+      if not DdlObject(Statements[Index].Testo, ObjectType, ObjectName, Recognized) then
+        Continue;
+
+      if not Recognized then
+      begin
+        WholeModel := True;
+        Continue;
+      end;
+
+      Key := ObjectType + '|' + ObjectName;
+
+      if Done.ContainsKey(Key) then
+        Continue;
+
+      Done.Add(Key, True);
+
+      if WholeModel then
+        Continue;
+
+      try
+        FSession.ReloadObject(ObjectType, ObjectName);
+      except
+        on E: Exception do
+          AddMessage(tmAvviso, '', Statements[Index].Riga, Format('rilettura di %s %s non riuscita: %s', [ObjectType, ObjectName, E.Message]));
+      end;
+    end;
+  finally
+    FreeAndNil(Done);
+  end;
+
+  if WholeModel then
+    try
+      FSession.RefreshMetadata;
+    except
+      on E: Exception do
+        AddMessage(tmAvviso, '', 0, 'rilettura dei metadati non riuscita: ' + E.Message);
+    end;
 end;
 
 procedure TzFbScriptPanel.ExecuteScript(const Text: string; const StartLine: Integer; const SelectionOnly: Boolean);
@@ -1200,7 +2010,7 @@ var
 begin
   PrepareExecution(IfThen(SelectionOnly, 'Selezione', 'Script') + ' su ' + FSession.Caption);
 
-  // l'esecutore e' della sessione e lo usano anche le altre finestre: i
+  // l'esecutore è della sessione e lo usano anche le altre finestre: i
   // gestori si rimettono come erano
   Executor := FSession.ScriptExecutor;
   PreviousMessage := Executor.OnMessaggio;
@@ -1221,7 +2031,7 @@ begin
     try
       Outcome := Executor.EseguiTesto(Text, '', StartLine, TzFbImpostazioniEsecuzione.Predefinite);
     except
-      // connessione caduta o rifiutata: l'esecuzione non e' partita
+      // connessione caduta o rifiutata: l'esecuzione non è partita
       on E: Exception do
       begin
         ShowFailure(TestoErroreScript(E));
@@ -1233,6 +2043,12 @@ begin
     Executor.OnMessaggio := PreviousMessage;
     Executor.OnRisultato := PreviousResult;
     Executor.OnAvanzamento := PreviousProgress;
+
+    // Modifica (2026-11-17, rilascio 041): a script finito il comando di
+    // interruzione dell'ospite restava acceso fino al primo aggiornamento
+    // delle azioni; qui lo spegne subito, anche dopo un errore
+    if Assigned(FOnExecutionEnd) then
+      FOnExecutionEnd(Self);
   end;
 
   FLastMilliseconds := Outcome.Millisecondi;
@@ -1240,7 +2056,9 @@ begin
 
   ShowOutcome(Outcome);
 
-  // l'errore di uno script incluso con INPUT non e' una riga di questo
+  ReloadChangedObjects(Text);
+
+  // l'errore di uno script incluso con INPUT non è una riga di questo
   // editor
   if (Outcome.Errori > 0) and (Outcome.FileErrore = '') and (Outcome.RigaErrore > 0) then
   begin
@@ -1277,8 +2095,8 @@ begin
   else
     Results := '';
 
-  // Un testo per caso, che dice in una riga se e' finito e cosa e' rimasto
-  // nel database: e' la domanda che ci si fa guardando i risultati
+  // Un testo per caso, che dice in una riga se è finito e cosa è rimasto
+  // nel database: è la domanda che ci si fa guardando i risultati
   if Outcome.Interrotta then
   begin
     Text := Format('INTERROTTO dopo %d istruzioni: transazione annullata', [Outcome.Eseguite]);
@@ -1290,7 +2108,7 @@ begin
       Text := Format('FERMATO ALL''ERRORE della riga %d: transazione annullata, le istruzioni successive non sono state eseguite',
         [Outcome.RigaErrore])
     else
-      Text := Format('FINITO CON %s (proseguito dopo gli errori): confermato quello che e'' riuscito',
+      Text := Format('FINITO CON %s (proseguito dopo gli errori): confermato quello che è riuscito',
         [IfThen(Outcome.Errori = 1, '1 ERRORE', Format('%d ERRORI', [Outcome.Errori]))]);
     Color := ColorBandError;
   end
@@ -1315,7 +2133,7 @@ begin
     SetState(spsSucceeded);
 
   // la scheda si sceglie a fine esecuzione: l'errore nei messaggi, se tutto
-  // e' andato il primo risultato
+  // è andato il primo risultato
   if (Outcome.Errori = 0) and not Outcome.Interrotta and (FResults.Count > 0) then
     FPages.ActivePage := FResults[0].Sheet
   else
@@ -1332,8 +2150,8 @@ begin
   AddMessage(Tipo, NomeFile, Riga, Testo);
 end;
 
-// Fra un'istruzione e l'altra, quando il thread del server e' fermo e la
-// connessione e' libera: la finestra si ridisegna e il clic su Interrompi
+// Fra un'istruzione e l'altra, quando il thread del server è fermo e la
+// connessione è libera: la finestra si ridisegna e il clic su Interrompi
 // arriva prima dell'istruzione successiva.
 procedure TzFbScriptPanel.ExecutorProgress(Sender: TObject);
 begin
@@ -1383,12 +2201,12 @@ begin
   FResults.Add(Item);
 
   // le righe lette dal cursore passano in memoria: il cursore si chiude
-  // subito dopo, la griglia resta consultabile finche' non si riesegue
+  // subito dopo, la griglia resta consultabile finché non si riesegue
   Item.Data := TFDMemTable.Create(nil);
   Item.Data.Data := (DataSet as TFDDataSet).Data;
   Item.Data.ResourceOptions.SilentMode := True;
 
-  // la riga in piu' letta per sapere che ce n'erano altre
+  // la riga in più letta per sapere che ce n'erano altre
   if Tagliato then
   begin
     Item.Data.Last;
@@ -1420,7 +2238,7 @@ begin
   Item.Grid.SetEditing(False, False, False);
 
   // la scheda da mostrare la sceglie ShowOutcome a fine esecuzione:
-  // passare a un risultato a meta' script faceva pensare che fosse finito
+  // passare a un risultato a metà script faceva pensare che fosse finito
 end;
 
 procedure TzFbScriptPanel.MessageContentStyle(Sender: TcxCustomGridTableView; ARecord: TcxCustomGridRecord; AItem: TcxCustomGridTableItem; var AStyle: TcxStyle);
@@ -1518,7 +2336,7 @@ begin
   except
     on E: Exception do
     begin
-      // il piano e' un di piu': su Firebird 2.5, o senza il permesso di
+      // il piano è un di più: su Firebird 2.5, o senza il permesso di
       // leggere le tabelle MON$, il pannello deve restare utilizzabile
       FPlanMemo.Lines.Text := 'Piano non leggibile: ' + E.Message;
       ShowStatistics(0, 0, 0, 0, 0, 0, False);
@@ -1579,6 +2397,41 @@ procedure TzFbScriptPanel.SetStructureWidth(const Value: Integer);
 begin
   if Value > 0 then
     FTree.Width := Value;
+end;
+
+function TzFbScriptPanel.GetStructureVisible: Boolean;
+begin
+  Result := FTree.Visible;
+end;
+
+procedure TzFbScriptPanel.SetStructureVisible(const Value: Boolean);
+begin
+  if FTree.Visible = Value then
+    Exit;
+
+  DisableAlign;
+  try
+    // allineati a sinistra, conta la posizione: l'albero torna al bordo e il
+    // divisore subito alla sua destra, prima dell'editor
+    if Value then
+    begin
+      FTree.Left := 0;
+      FTree.Visible := True;
+      FTreeSplitter.Left := FTree.Left + FTree.Width;
+      FTreeSplitter.Visible := True;
+    end
+    else
+    begin
+      FTreeSplitter.Visible := False;
+      FTree.Visible := False;
+    end;
+  finally
+    EnableAlign;
+  end;
+
+  // l'albero nascosto non si aggiorna: lo si fa quando ricompare
+  if Value and FStructureDirty and Showing then
+    UpdateStructure;
 end;
 
 function TzFbScriptPanel.GetResultCount: Integer;

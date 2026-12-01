@@ -2,12 +2,12 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-14
+// Ultima modifica: 2026-11-17
 // ---------------------------------------------------------------------------
 unit zFb.BackupFrame;
 
 // Amministrazione di un database della libreria: salvataggio, ripristino,
-// verifica, riparazione, pulizia, statistiche, messa fuori linea, proprieta'
+// verifica, riparazione, pulizia, statistiche, messa fuori linea, proprietà
 // del database e del server. Lo stesso in zFbExpert e poi in GestyTools
 // (fasi 6 e 8 dell'architettura riusabile).
 //
@@ -21,13 +21,22 @@ unit zFb.BackupFrame;
 // Il lavoro lo fa TzFbServices di zFb.Services; qui ci sono i parametri, le
 // conferme e il registro. Il criterio di protezione del ripristino lo decide
 // l'ospite (RestoreGuard): zFbExpert chiede conferma sopra un database del
-// suo registro, GestyTools rifiutera' il database di produzione.
+// suo registro, GestyTools rifiuterà il database di produzione.
 //
 // Le operazioni che vogliono il database libero (ripristino sullo stesso
-// file, verifica, riparazione, fuori e in linea, proprieta') scollegano la
+// file, verifica, riparazione, fuori e in linea, proprietà) scollegano la
 // sessione e la ricollegano alla fine; prima e dopo avvisano l'ospite
 // (OnBeforeDisconnect, OnAfterReconnect), che chiude e riapre quello che
 // tiene aperto sullo stesso collegamento.
+//
+// Modifica (2026-11-17, rilascio 043): prima di scollegare si chiede alle
+// finestre della sessione di chiudere i dati aperti (TzFbSession.ReleaseData),
+// come prima di un DDL: senza modifiche in sospeso chiudono in silenzio, con
+// modifiche chiedono Sì/No/Annulla, e Annulla ferma l'operazione prima che la
+// sessione si scolleghi. Prima FSession.Disconnect annullava in silenzio le
+// modifiche non confermate delle altre finestre. Non passa da
+// TzFbSessionManager.Close: chiuderebbe le finestre della sessione, compresa
+// quella che ospita il frame, mentre qui la sessione si ricollega alla fine.
 //
 // I controlli nascono da codice e non da un .dfm, come TzFbCompareFrame.
 
@@ -130,10 +139,10 @@ type
     procedure Log(const Text: string; const ToHost: Boolean = False);
     procedure ClearLog;
 
-    // Rilegge le proprieta' del database (MON$DATABASE) e del server.
+    // Rilegge le proprietà del database (MON$DATABASE) e del server.
     procedure RefreshInfo;
 
-    // Le operazioni: False se non e' stato fatto niente (annullata, rifiutata,
+    // Le operazioni: False se non è stato fatto niente (annullata, rifiutata,
     // manca la sessione). Gli errori del server risalgono come eccezioni.
     function Backup: Boolean;
     function Restore: Boolean;
@@ -182,7 +191,8 @@ uses
   cxDropDownEdit,
   cxCheckBox,
   zMsg,
-  zFb.Host;
+  zFb.Host,
+  zFb.VerticalGridFit;
 
 const
   PaginaDelSalvataggio = 'quella del salvataggio';
@@ -202,6 +212,10 @@ begin
 
   CreateControls;
   CreateRows;
+
+  // intestazioni sulla didascalia più lunga, appena la griglia ha la sua
+  // finestra (rilascio 036)
+  TzFbVerticalGridLayout.Create(FGrid).QueueFitHeaders;
 end;
 
 destructor TzFbBackupFrame.Destroy;
@@ -231,7 +245,7 @@ begin
 
   FLog := TcxMemo.Create(Self);
   // senza csSetCaption il nome non diventa il testo del memo; svuotarlo
-  // dopo non si puo': nel costruttore il frame non ha ancora una finestra e
+  // dopo non si può: nel costruttore il frame non ha ancora una finestra e
   // l'editor interno del memo non esiste
   FLog.ControlStyle := FLog.ControlStyle - [csSetCaption];
   FLog.Name := 'Registro';
@@ -313,13 +327,13 @@ begin
     Salvataggio := Categoria('Salvataggio');
     FRowBackupFile := Riga(Salvataggio, 'File sul server', 'Percorso del file di salvataggio visto dal server (.fbk)');
     FRowBackupMetadataOnly := RigaSiNo(Salvataggio, 'Solo metadati', 'Salva la struttura senza i dati');
-    FRowBackupNoGarbage := RigaSiNo(Salvataggio, 'Senza pulizia', 'Non raccoglie le versioni obsolete dei record durante il salvataggio (piu'' veloce)');
+    FRowBackupNoGarbage := RigaSiNo(Salvataggio, 'Senza pulizia', 'Non raccoglie le versioni obsolete dei record durante il salvataggio (più veloce)');
     FRowBackupWorkers := RigaNumero(Salvataggio, 'Lavoratori in parallelo', 'Firebird 5: 0 = quelli del server', 64);
 
     Ripristino := Categoria('Ripristino');
     FRowRestoreFile := Riga(Ripristino, 'File di salvataggio', 'Percorso del file di salvataggio visto dal server');
     FRowRestoreDatabase := Riga(Ripristino, 'Database di destinazione', 'Percorso del database da creare, visto dal server');
-    FRowRestoreReplace := RigaSiNo(Ripristino, 'Sostituisce se esiste', 'Sovrascrive il database di destinazione se il file esiste gia''');
+    FRowRestoreReplace := RigaSiNo(Ripristino, 'Sostituisce se esiste', 'Sovrascrive il database di destinazione se il file esiste già');
     FRowRestorePageSize := Riga(Ripristino, 'Dimensione di pagina', 'Dimensione di pagina del database ripristinato');
     FRowRestorePageSize.Properties.EditPropertiesClass := TcxComboBoxProperties;
     Pagine := TcxComboBoxProperties(FRowRestorePageSize.Properties.EditProperties);
@@ -343,7 +357,7 @@ begin
     FRowDbOds := RigaLettura(Database, 'ODS', 'Versione della struttura su disco');
     FRowDbDialect := RigaLettura(Database, 'Dialetto SQL', 'Dialetto del database');
     FRowDbCreated := RigaLettura(Database, 'Creato il', 'Data di creazione del file');
-    FRowDbTransactions := RigaLettura(Database, 'Transazioni', 'Piu'' vecchia interessante (OIT), piu'' vecchia attiva (OAT), istantanea piu'' vecchia (OST), prossima');
+    FRowDbTransactions := RigaLettura(Database, 'Transazioni', 'Più vecchia interessante (OIT), più vecchia attiva (OAT), istantanea più vecchia (OST), prossima');
     FRowDbBuffers := RigaNumero(Database, 'Buffer di pagina', 'Pagine tenute in memoria dal server per questo database (0 = predefinito del server)', 10000000);
     FRowDbSweep := RigaNumero(Database, 'Pulizia automatica ogni', 'Transazioni fra OIT e OAT oltre le quali parte la pulizia (0 = spenta)', MaxInt);
     FRowDbForcedWrites := RigaSiNo(Database, 'Scrittura sincrona', 'Forced writes: ogni scrittura arriva al disco prima di proseguire');
@@ -384,7 +398,7 @@ begin
     FSession.FreeNotification(Self);
 
     // la registrazione si copia: i servizi restano validi anche se il
-    // registro cambia mentre la finestra e' aperta
+    // registro cambia mentre la finestra è aperta
     FServices := TzFbServices.CreateFor(Self, FSession);
     FServices.OnMessage := ServicesMessage;
     FServices.RestoreGuard := FRestoreGuard;
@@ -476,7 +490,7 @@ begin
 end;
 
 // ---------------------------------------------------------------------------
-// Proprieta'
+// Proprietà
 // ---------------------------------------------------------------------------
 
 procedure TzFbBackupFrame.RefreshInfo;
@@ -488,7 +502,7 @@ begin
       FDatabaseInfo := TzFbServices.ReadDatabaseInfo(FSession);
     except
       on E: Exception do
-        Log('Lettura delle proprieta'' del database non riuscita: ' + E.Message);
+        Log('Lettura delle proprietà del database non riuscita: ' + E.Message);
     end;
 
   ShowDatabaseInfo;
@@ -501,10 +515,10 @@ begin
       FServerInfo := FServices.ReadServerInfo;
 
       if FServerInfo.Errors <> '' then
-        Log('Proprieta'' del server lette in parte: ' + FServerInfo.Errors.Replace(sLineBreak, '; '));
+        Log('Proprietà del server lette in parte: ' + FServerInfo.Errors.Replace(sLineBreak, '; '));
     except
       on E: Exception do
-        Log('Lettura delle proprieta'' del server non riuscita: ' + E.Message);
+        Log('Lettura delle proprietà del server non riuscita: ' + E.Message);
     end;
 
   ShowServerInfo;
@@ -623,7 +637,7 @@ end;
 
 function TzFbBackupFrame.IsOnline: Boolean;
 begin
-  // senza proprieta' lette si da' per in linea: e' il caso normale
+  // senza proprietà lette si dà per in linea: è il caso normale
   Result := not FDatabaseInfo.Loaded or FDatabaseInfo.Online;
 end;
 
@@ -638,6 +652,12 @@ begin
     Exit;
 
   PostGrid;
+
+  if Disconnected and FSession.Connected and not FSession.ReleaseData('', '', Title + ' scollega la sessione ' + FSession.Caption + ' e la ricollega alla fine.', Self) then
+  begin
+    Log(Title + ' annullata: una finestra della sessione ha modifiche ai dati non confermate.', True);
+    Exit;
+  end;
 
   FBusy := True;
   Cursore := Screen.Cursor;
@@ -723,7 +743,7 @@ begin
       FServices.Backup(NomeFile, Impostazioni);
     end);
 
-  // il file appena salvato e' quello che si ripristina di solito
+  // il file appena salvato è quello che si ripristina di solito
   if Result then
     FRowRestoreFile.Properties.Value := NomeFile;
 end;
@@ -764,7 +784,7 @@ begin
   end
   else if SiNo(FRowRestoreReplace) then
     // senza roReplace il servizio crea il database e rifiuta un file che
-    // esiste gia'
+    // esiste già
     Include(Impostazioni.Options, roReplace);
 
   Result := Run('Ripristino', Stesso,
@@ -832,7 +852,7 @@ begin
   Result := Run('Messa fuori linea', True,
     procedure
     begin
-      // smForce chiude anche le connessioni in corso: e' il modo che serve
+      // smForce chiude anche le connessioni in corso: è il modo che serve
       // quando si va fuori linea per fare una copia o un aggiornamento
       FServices.Shutdown(smForce, 0);
     end);
@@ -875,13 +895,13 @@ begin
   Precedenti := FDatabaseInfo;
 
   if not Sincrona and Precedenti.ForcedWrites then
-    if not ConfirmOkCancel('Spegnere la scrittura sincrona?' + sLineBreak + 'E'' piu'' veloce, ma un''interruzione di corrente puo'' danneggiare il database.',
+    if not ConfirmOkCancel('Spegnere la scrittura sincrona?' + sLineBreak + 'È più veloce, ma un''interruzione di corrente può danneggiare il database.',
       TMsgDlgType.mtWarning) then
       Exit;
 
   // la sola lettura vuole il database senza altri collegamenti: si scollega
-  // la sessione per tutte, cosi' l'ordine non conta
-  Result := Run('Scrittura delle proprieta''', True,
+  // la sessione per tutte, così l'ordine non conta
+  Result := Run('Scrittura delle proprietà', True,
     procedure
     begin
       if Buffer <> Precedenti.PageBuffers then

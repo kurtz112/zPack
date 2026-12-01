@@ -21,7 +21,7 @@ unit zFb.MonitorFrame;
 //
 // Il lavoro lo fa TzFbMonitor di zFb.Monitor; qui ci sono le schede, la
 // griglia, il temporizzatore e le conferme. Views sceglie le viste mostrate:
-// con una sola vista e ShowTabs falso il frame e' una griglia sola, come
+// con una sola vista e ShowTabs falso il frame è una griglia sola, come
 // quella degli utenti collegati di Amministrazione.
 //
 // Rileggendo la stessa vista la griglia resta agganciata al dataset: colonne,
@@ -107,7 +107,7 @@ type
     function SelectedStatementId(out StatementId: Int64): Boolean;
 
     // Comandi di servizio sulla riga selezionata, con conferma. False se non
-    // e' stato fatto niente (annullato, rifiutato, niente selezionato); gli
+    // è stato fatto niente (annullato, rifiutato, niente selezionato); gli
     // errori del server risalgono.
     function CanCancelStatement: Boolean;
     function CancelStatement: Boolean;
@@ -226,7 +226,7 @@ begin
     if Length(FTabViews) = 0 then
       Exit;
 
-    // la vista corrente resta se e' ancora fra quelle mostrate
+    // la vista corrente resta se è ancora fra quelle mostrate
     if not (FView in FViews) then
       FView := FTabViews[0];
 
@@ -291,7 +291,7 @@ begin
 
   if (Operation = opRemove) and Assigned(FSession) and (AComponent = FSession) then
   begin
-    // il monitor ha la sua notifica e libera da se' il dataset
+    // il monitor ha la sua notifica e libera da sé il dataset
     FSession := nil;
 
     if Assigned(FGrid) and not (csDestroying in ComponentState) then
@@ -415,11 +415,11 @@ begin
     ValoriChiave := Null;
 
     // la riga selezionata si ritrova dopo la rilettura con la chiave della
-    // vista, perche' l'ordine delle righe puo' cambiare (letture e scritture)
+    // vista, perché l'ordine delle righe può cambiare (letture e scritture)
     if StessaVista and (Chiavi <> '') and not FMonitor.DataSet.IsEmpty then
       ValoriChiave := FMonitor.DataSet.FieldValues[Chiavi];
 
-    // un'altra vista ha altre colonne: la griglia si stacca e si rifa'
+    // un'altra vista ha altre colonne: la griglia si stacca e si rifà
     if not StessaVista then
       FGrid.Detach;
 
@@ -478,7 +478,7 @@ begin
   end;
 
   // senza ascoltatore gli errori si mostrano, gli esiti vanno al registro
-  // dell'ospite se c'e'
+  // dell'ospite se c'è
   if IsError then
   begin
     ConfirmOk(Text, TMsgDlgType.mtError);
@@ -566,7 +566,7 @@ var
   Valore: Int64;
   Sistema: Int64;
 begin
-  // solo dove la riga e' un collegamento, non quello della sessione e non uno
+  // solo dove la riga è un collegamento, non quello della sessione e non uno
   // di sistema (cache, garbage collector, sweep: il server non li chiude)
   Result := CanRefresh and (FMonitor.View in [mvAttachments, mvInputOutput]) and SelectedAttachmentId(Valore) and not IsCurrentAttachmentRow;
 

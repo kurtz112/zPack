@@ -14,6 +14,15 @@ uses
 
 procedure FillFirebirdMetadata(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction; const LoadSource: Boolean; CallBack: TProc<string> = nil; const loadBase: Boolean = true);
 
+// ZC 27.11.2026: lettura leggera per l'apertura di zFbExpert su database
+// grandi: domini, generatori, funzioni, tabelle, procedure, viste, trigger e
+// package con le loro righe principali, senza campi, parametri, chiavi,
+// vincoli, indici, dipendenze, testi e package BASE. Sono le righe che
+// bastano all'albero degli oggetti; il modello completo si legge poi con
+// FillFirebirdMetadata. Le stesse routine del package META, con ogni
+// versione. Loaded diventa True: chi la usa sa che i dettagli mancano.
+procedure FillFirebirdMetadataNames(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction; CallBack: TProc<string> = nil);
+
 // ZC 13.11.2026: rilegge dal database un solo oggetto e lo sostituisce nel
 // modello, testo compreso, senza rileggere tutto il resto. ObjectType e' uno
 // fra TABLE, VIEW, PROCEDURE, FUNCTION, TRIGGER, DOMAIN, SEQUENCE, PACKAGE
@@ -32,6 +41,20 @@ function ReloadFirebirdObject(Metadata: TzMetadata; Connection: TFDConnection; T
 // FillFirebirdMetadata non la chiama, cosi' Gesty e WT con META 2.0 non
 // cambiano comportamento.
 procedure FillFirebirdExceptionsAndRoles(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
+
+// ZC 26.11.2026: legge i permessi (TzMetadata.Privileges) da
+// META.OBJECT_PRIVILEGES, che c'e' dalla versione 3.0.0 del package: chi la
+// chiama controlla prima la versione installata. Come per eccezioni e ruoli,
+// FillFirebirdMetadata non la chiama: Gesty e WT non cambiano comportamento.
+// Le righe sono decine di migliaia, per questo la sessione le legge solo
+// quando servono (confronto, Grant Manager).
+procedure FillFirebirdPrivileges(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
+
+// ZC 26.11.2026: legge le dipendenze fra oggetti (TzMetadata.ObjectDependencies)
+// da META.DEPENDENCIES, che c'e' dalla versione 3.1.0 del package: chi la
+// chiama controlla prima la versione installata. FillFirebirdMetadata non la
+// chiama: servono solo al confronto delle strutture.
+procedure FillFirebirdDependencies(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
 
 const
   FirebirdMetadataCallBackSteps = 17;
@@ -96,6 +119,10 @@ type
     // ZC 13.11.2026: solo con META 3.0.0, fuori da FillMetadata
     procedure Fill_Exceptions;
     procedure Fill_Roles;
+    // ZC 26.11.2026: solo con META 3.0.0, fuori da FillMetadata
+    procedure Fill_Privileges;
+    // ZC 26.11.2026: solo con META 3.1.0, fuori da FillMetadata
+    procedure Fill_Dependencies;
 
     procedure Fill_Picklists;
     procedure Fill_Lookups;
@@ -107,6 +134,8 @@ type
     destructor Destroy; override;
     //
     procedure FillMetadata(const LoadSource: Boolean; CallBack: TProc<string> = nil; const loadBase: Boolean = true);
+    // ZC 27.11.2026: solo le righe principali (FillFirebirdMetadataNames)
+    procedure FillMetadataNames(CallBack: TProc<string>);
     // ZC 13.11.2026: legge nel modello (vuoto) il solo oggetto indicato
     procedure FillObject(const ObjectType, ObjectName: string);
   end;
@@ -248,6 +277,45 @@ begin
     doCallBack('Lettura DataDictionary');
     Fill_DataDictionary;
   end;
+
+  AssignPackageDetails;
+
+  Metadata.Loaded := true;
+end;
+
+// ZC 27.11.2026: stesso ordine di FillMetadata, saltando le letture dei
+// dettagli; i testi restano vuoti (LoadSource falso)
+procedure TzFbMetadata.FillMetadataNames(CallBack: TProc<string>);
+
+  procedure doCallBack(const msg: string);
+  begin
+    if Assigned(CallBack) then
+      CallBack(msg);
+  end;
+
+begin
+  Assert(Assigned(Metadata));
+  Assert(Assigned(Connection));
+  Assert(Assigned(Transaction));
+
+  Metadata.Clear;
+
+  doCallBack('Lettura Domains');
+  Fill_Domains;
+  doCallBack('Lettura Sequences');
+  Fill_Generators;
+  doCallBack('Lettura Functions');
+  Fill_Functions(False);
+  doCallBack('Lettura Tables');
+  Fill_Tables;
+  doCallBack('Lettura Procedures');
+  Fill_Procedures(False);
+  doCallBack('Lettura Views');
+  Fill_Views(False);
+  doCallBack('Lettura Triggers');
+  Fill_Triggers(False);
+  doCallBack('Lettura Packages');
+  Fill_Packages;
 
   AssignPackageDetails;
 
@@ -1072,6 +1140,79 @@ begin
   SiMain.LeaveMethod(Self, 'Fill_Roles');
 end;
 
+// ZC 26.11.2026: permessi da META.OBJECT_PRIVILEGES (dalla 3.0.0). La
+// routine salta gli oggetti con il $ nel nome (tabelle di sistema,
+// PLG$PROFILER) e restituisce anche i permessi impliciti del proprietario,
+// che servono al confronto fra due database.
+procedure TzFbMetadata.Fill_Privileges;
+var
+  ObjectNameField, ObjectTypeField, FieldNameField, UserNameField, UserTypeField, GrantorField, PrivilegeField, GrantOptionField: TField;
+begin
+  SiMain.EnterMethod(Self, 'Fill_Privileges');
+
+  Qry.FetchOptions.Unidirectional := true;
+  OpenQry('SELECT * FROM META.OBJECT_PRIVILEGES(NULL)');
+  try
+    // campi presi una volta sola: sul master WT le righe sono circa 43.000
+    ObjectNameField := Qry.FieldByName('OBJECT_NAME');
+    ObjectTypeField := Qry.FieldByName('OBJECT_TYPE');
+    FieldNameField := Qry.FieldByName('FIELD_NAME');
+    UserNameField := Qry.FieldByName('USER_NAME');
+    UserTypeField := Qry.FieldByName('USER_TYPE');
+    GrantorField := Qry.FieldByName('GRANTOR');
+    PrivilegeField := Qry.FieldByName('PRIVILEGE');
+    GrantOptionField := Qry.FieldByName('GRANT_OPTION');
+
+    while not Qry.Eof do
+    begin
+      Metadata.Privileges.AddPrivilege(ObjectNameField.AsTrimmedString, ObjectTypeField.AsInteger, FieldNameField.AsTrimmedString, UserNameField.AsTrimmedString,
+        UserTypeField.AsInteger, PrivilegeField.AsTrimmedString, GrantOptionField.AsInteger, GrantorField.AsTrimmedString);
+      Qry.Next;
+    end;
+  finally
+    CloseQry;
+    Qry.FetchOptions.Unidirectional := false;
+  end;
+
+  Metadata.Privileges.Loaded := true;
+  SiMain.LeaveMethod(Self, 'Fill_Privileges');
+end;
+
+// ZC 26.11.2026: dipendenze da META.DEPENDENCIES (dalla 3.1.0), senza gli
+// oggetti di sistema; i campi calcolati arrivano gia' come tabella e colonna.
+procedure TzFbMetadata.Fill_Dependencies;
+var
+  DependentNameField, DependentTypeField, DependentFieldNameField, DependedOnNameField, DependedOnTypeField, FieldNameField, PackageNameField: TField;
+begin
+  SiMain.EnterMethod(Self, 'Fill_Dependencies');
+
+  Qry.FetchOptions.Unidirectional := true;
+  OpenQry('SELECT * FROM META.DEPENDENCIES');
+  try
+    // campi presi una volta sola: sul master Gesty le righe sono circa 60.000
+    DependentNameField := Qry.FieldByName('DEPENDENT_NAME');
+    DependentTypeField := Qry.FieldByName('DEPENDENT_TYPE');
+    DependentFieldNameField := Qry.FieldByName('DEPENDENT_FIELD_NAME');
+    DependedOnNameField := Qry.FieldByName('DEPENDED_ON_NAME');
+    DependedOnTypeField := Qry.FieldByName('DEPENDED_ON_TYPE');
+    FieldNameField := Qry.FieldByName('FIELD_NAME');
+    PackageNameField := Qry.FieldByName('PACKAGE_NAME');
+
+    while not Qry.Eof do
+    begin
+      Metadata.ObjectDependencies.AddDependency(DependentNameField.AsTrimmedString, DependentTypeField.AsInteger, DependentFieldNameField.AsTrimmedString,
+        DependedOnNameField.AsTrimmedString, DependedOnTypeField.AsInteger, FieldNameField.AsTrimmedString, PackageNameField.AsTrimmedString);
+      Qry.Next;
+    end;
+  finally
+    CloseQry;
+    Qry.FetchOptions.Unidirectional := false;
+  end;
+
+  Metadata.ObjectDependencies.Loaded := true;
+  SiMain.LeaveMethod(Self, 'Fill_Dependencies');
+end;
+
 procedure TzFbMetadata.Fill_Picklists;
 var
   Picklist: TzmdPicklist;
@@ -1263,6 +1404,25 @@ begin
   SiMain.LeaveMethod('FillFirebirdMetadata');
 end;
 
+// ZC 27.11.2026: vedi la dichiarazione
+procedure FillFirebirdMetadataNames(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction; CallBack: TProc<string> = nil);
+var
+  zFbMetadata: TzFbMetadata;
+begin
+  SiMain.EnterMethod('FillFirebirdMetadataNames');
+  Assert(Assigned(Metadata));
+  Assert(Assigned(Connection));
+  Assert(Assigned(Transaction));
+
+  zFbMetadata := TzFbMetadata.Create(Metadata, Connection, Transaction);
+  try
+    zFbMetadata.FillMetadataNames(CallBack);
+  finally
+    FreeAndNil(zFbMetadata);
+  end;
+  SiMain.LeaveMethod('FillFirebirdMetadataNames');
+end;
+
 // ZC 13.11.2026: eccezioni e ruoli, senza toccare il resto del modello
 procedure FillFirebirdExceptionsAndRoles(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
 var
@@ -1279,6 +1439,44 @@ begin
   try
     zFbMetadata.Fill_Exceptions;
     zFbMetadata.Fill_Roles;
+  finally
+    FreeAndNil(zFbMetadata);
+  end;
+end;
+
+// ZC 26.11.2026: permessi, senza toccare il resto del modello
+procedure FillFirebirdPrivileges(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
+var
+  zFbMetadata: TzFbMetadata;
+begin
+  Assert(Assigned(Metadata));
+  Assert(Assigned(Connection));
+  Assert(Assigned(Transaction));
+
+  Metadata.Privileges.ClearAll;
+
+  zFbMetadata := TzFbMetadata.Create(Metadata, Connection, Transaction);
+  try
+    zFbMetadata.Fill_Privileges;
+  finally
+    FreeAndNil(zFbMetadata);
+  end;
+end;
+
+// ZC 26.11.2026: dipendenze, senza toccare il resto del modello
+procedure FillFirebirdDependencies(Metadata: TzMetadata; Connection: TFDConnection; Transaction: TFDTransaction);
+var
+  zFbMetadata: TzFbMetadata;
+begin
+  Assert(Assigned(Metadata));
+  Assert(Assigned(Connection));
+  Assert(Assigned(Transaction));
+
+  Metadata.ObjectDependencies.ClearAll;
+
+  zFbMetadata := TzFbMetadata.Create(Metadata, Connection, Transaction);
+  try
+    zFbMetadata.Fill_Dependencies;
   finally
     FreeAndNil(zFbMetadata);
   end;

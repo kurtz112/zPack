@@ -78,7 +78,7 @@ type
     procedure CreateComponents(DriverLinks: TzFbDriverLinks);
   protected
     // Richiamati dopo l'apertura e prima della chiusura: le discendenti vi
-    // agganciano cio' che dipende dal collegamento (modello dei metadati,
+    // agganciano ciò che dipende dal collegamento (modello dei metadati,
     // versione del package META).
     procedure AfterConnect; virtual;
     procedure BeforeDisconnect; virtual;
@@ -92,7 +92,7 @@ type
     procedure Connect;
     procedure Disconnect;
 
-    // DataSet gia' agganciato alla connessione e alla transazione giusta.
+    // DataSet già agganciato alla connessione e alla transazione giusta.
     function NewReadDataSet(aOwner: TComponent): TzFbDataSet;
     function NewWriteDataSet(aOwner: TComponent): TzFbDataSet;
 
@@ -105,7 +105,7 @@ type
     // Serve ai componenti di servizio (TFDIBBackup, TFDIBRestore, TFDIBConfig):
     // vanno agganciati al collegamento di driver di QUESTA connessione,
     // altrimenti operano con una libreria client diversa da quella con cui
-    // il database e' collegato.
+    // il database è collegato.
     property DriverLink: TFDPhysFBDriverLink read FDriverLink;
     property ReadTransaction: TzFbTransaction read FReadTransaction;
     property WriteTransaction: TzFbTransaction read FWriteTransaction;
@@ -152,7 +152,7 @@ var
 begin
   // identificativo leggibile, derivato dal nome del file della libreria:
   // in diagnostica e nei messaggi di errore FireDAC riporta il DriverID, e
-  // "FB_FBCLIENT50" dice quale libreria e' in gioco, "FB_2" no
+  // "FB_FBCLIENT50" dice quale libreria è in gioco, "FB_2" no
   Base := '';
 
   for Carattere in UpperCase(TPath.GetFileNameWithoutExtension(ClientLibrary)) do
@@ -198,7 +198,7 @@ begin
   DriverLink := TFDPhysFBDriverLink.Create(Self);
 
   // Il primo collegamento lascia il DriverID vuoto: ActualDriverID vale
-  // allora BaseDriverID, cioe' 'FB', e configura il driver Firebird di
+  // allora BaseDriverID, cioè 'FB', e configura il driver Firebird di
   // fabbrica. Gli altri ne ricevono uno proprio. Due TFDPhysFBDriverLink con
   // lo stesso DriverID si sovrascrivono a vicenda senza segnalare nulla.
   if FDriverLinks.Count > 0 then
@@ -292,9 +292,9 @@ begin
 
   FDatabase.Connected := True;
 
-  // ServerVersion e' un TFDVersion (UInt64: 50000 = 5.0), non una stringa;
+  // ServerVersion è un TFDVersion (UInt64: 50000 = 5.0), non una stringa;
   // la forma leggibile si ottiene con FDVerInt2Str. L'interfaccia dei
-  // metadati e' disponibile solo a connessione aperta.
+  // metadati è disponibile solo a connessione aperta.
   FServerVersion := FDVerInt2Str(FDatabase.ConnectionMetaDataIntf.ServerVersion);
 
   AfterConnect;

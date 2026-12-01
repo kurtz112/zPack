@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-13
+// Ultima modifica: 2026-11-27
 // ---------------------------------------------------------------------------
 unit zFb.MetaPackage;
 
@@ -10,16 +10,25 @@ unit zFb.MetaPackage;
 //
 // I metadati si leggono sempre dal package META (zMetadata.Loader), che
 // esiste nei database di Gesty e WT ma non in un database Firebird qualunque.
-// Questa unit dice se il package c'e', in quale versione, e lo installa o lo
-// aggiorna con lo script META-3.0.0.sql tenuto come risorsa della libreria
+// Questa unit dice se il package c'è, in quale versione, e lo installa o lo
+// aggiorna con lo script META-3.2.0.sql tenuto come risorsa della libreria
 // (zFb.MetaPackage.res, compilato da zFb.MetaPackage.rc).
 //
-// Non installa mai da se': Check restituisce lo stato, e la decisione spetta
+// ZC 27.11.2026: versione attesa 3.2.0. Stessa uscita della 3.1.0, letta piu'
+// in fretta sui database grandi (apertura di WT): un database con la 3.1.0
+// risulta da aggiornare e funziona come prima.
+//
+// ZC 26.11.2026: versione attesa 3.1.0 (routine META.DEPENDENCIES per il
+// confronto delle strutture). Un database con la 3.0.0 risulta da aggiornare
+// e funziona come prima: solo la disattivazione delle dipendenze nel confronto
+// richiede la 3.1.0.
+//
+// Non installa mai da sé: Check restituisce lo stato, e la decisione spetta
 // a chi ospita la libreria, che deve chiedere conferma all'utente prima di
 // chiamare Install.
 //
 // Eccezione dichiarata alla regola "metadati solo dal package META": per
-// sapere se il package esiste non si puo' interrogare il package stesso.
+// sapere se il package esiste non si può interrogare il package stesso.
 // Check legge quindi RDB$PACKAGES e RDB$FUNCTIONS, una sola volta, e
 // MON$DATABASE per la versione della struttura su disco (ODS).
 
@@ -34,11 +43,11 @@ type
   TzFbMetaPackageState = (
     // il database non ha il package META
     mpsMissing,
-    // c'e' una versione precedente a quella attesa dalla libreria
+    // c'è una versione precedente a quella attesa dalla libreria
     mpsOutdated,
-    // c'e' la versione attesa
+    // c'è la versione attesa
     mpsCurrent,
-    // c'e' una versione successiva: la libreria e' piu' vecchia del database
+    // c'è una versione successiva: la libreria è più vecchia del database
     mpsNewer);
 
   TzFbMetaPackageInfo = record
@@ -55,7 +64,8 @@ type
 
   TzFbMetaPackage = class
   public const
-    ExpectedVersion = '3.0.0';
+    // ZC 27.11.2026: 3.2.0 (prima 3.1.0)
+    ExpectedVersion = '3.2.0';
     // versione attribuita ai package senza la funzione VERSION (2.0.0, 2.0.1)
     LegacyVersion = '2.0';
     ResourceName = 'ZFB_META_PACKAGE';
@@ -79,7 +89,7 @@ type
     class function CompareVersions(const Left, Right: string): Integer;
   end;
 
-  // Installazione di META non riuscita: niente e' rimasto nel database.
+  // Installazione di META non riuscita: niente è rimasto nel database.
   EzFbMetaPackageInstall = class(Exception);
 
 implementation
@@ -106,15 +116,15 @@ begin
     mpsMissing:
       Result := 'Il database non contiene il package META.';
     mpsOutdated:
-      Result := Format('Il database contiene il package META %s; la versione attesa e'' la %s.', [InstalledVersion, TzFbMetaPackage.ExpectedVersion]);
+      Result := Format('Il database contiene il package META %s; la versione attesa è la %s.', [InstalledVersion, TzFbMetaPackage.ExpectedVersion]);
     mpsCurrent:
       Result := Format('Package META %s.', [InstalledVersion]);
     mpsNewer:
-      Result := Format('Il database contiene il package META %s, piu'' recente della %s attesa dal programma.', [InstalledVersion, TzFbMetaPackage.ExpectedVersion]);
+      Result := Format('Il database contiene il package META %s, più recente della %s attesa dal programma.', [InstalledVersion, TzFbMetaPackage.ExpectedVersion]);
   end;
 
   if not ServerSupported then
-    Result := Result + Format(' La struttura del database (ODS %d.%d) e'' precedente a Firebird 4: META %s non si puo'' installare.', [OdsMajor, OdsMinor, TzFbMetaPackage.ExpectedVersion]);
+    Result := Result + Format(' La struttura del database (ODS %d.%d) è precedente a Firebird 4: META %s non si può installare.', [OdsMajor, OdsMinor, TzFbMetaPackage.ExpectedVersion]);
 end;
 
 { TzFbMetaPackage }
@@ -222,7 +232,7 @@ var
 begin
   Stream := TResourceStream.Create(HInstance, ResourceName, RT_RCDATA);
   try
-    // il file e' in UTF-8 con BOM: TStreamReader lo riconosce e lo salta
+    // il file è in UTF-8 con BOM: TStreamReader lo riconosce e lo salta
     Reader := TStreamReader.Create(Stream, TEncoding.UTF8, True);
     try
       Result := Reader.ReadToEnd;
@@ -242,7 +252,7 @@ var
 begin
   // AUTODDL spento: domini, intestazione e corpo del package in una
   // transazione sola, confermata dal COMMIT finale dello script. Un errore
-  // nel corpo non lascia un'intestazione nuova senza corpo, ne' i domini
+  // nel corpo non lascia un'intestazione nuova senza corpo, né i domini
   // senza il package. Verificato sul banco (rilascio 009): Firebird 5 lascia
   // usare nel package i domini creati poco prima nella stessa transazione
   Settings := TzFbImpostazioniEsecuzione.Predefinite;

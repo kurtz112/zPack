@@ -2,30 +2,40 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-14
+// Ultima modifica: 2026-11-26
 // ---------------------------------------------------------------------------
 unit zMetadata.Statements;
 
 // Elenco delle istruzioni di uno script di allineamento, una voce per
-// istruzione con tipo, oggetto e testo: e' quello che zMetadata.Comparer
+// istruzione con tipo, oggetto e testo: è quello che zMetadata.Comparer
 // riempie e poi scrive come script.
 //
 // Dal 2026-11-14 (fase 6 dell'architettura riusabile) sta in zPack\zFirebird
 // insieme al confronto; prima era nei sorgenti di zFbExpert e zFbTools.
-// Unica aggiunta: AddText, per le istruzioni gia' pronte di zMetadata.Alter.
+// Unica aggiunta: AddText, per le istruzioni già pronte di zMetadata.Alter.
+//
+// Dal 2026-11-26 (compare completo, fase 1) anche i permessi: okPrivilege,
+// skGrant e skRevoke in fondo ai tipi (gli ordinali di prima non cambiano) e
+// AddPrivileges, che scrive le istruzioni di zMetadata.Privileges una per
+// voce.
+//
+// Dal 2026-11-26 (fase 4) anche okException, per i blocchi delle eccezioni.
 
 interface
 
 uses
   SysUtils,
   Classes,
-  zMetadata;
+  zMetadata,
+  zMetadata.Privileges;
 
 type
   TStatementType = (stNone, stStatement, stHeader, stSeparator, stSetTermOpen, stSetTermClose, stMessage);
-  TStatementKind = (skNone, skCreate, skAlter, skDrop, skComment);
+  // ZC 26.11.2026: skGrant e skRevoke in fondo
+  TStatementKind = (skNone, skCreate, skAlter, skDrop, skComment, skGrant, skRevoke);
+  // ZC 26.11.2026: okPrivilege e okException in fondo
   TObjectKind = (okNone, okDomain, okFunctionIntf, okFunctionImpl, okSequence, okTable, okField, okPrimaryKey, okForeignKey, okUnique, okCheck, okIndex, okView, okProcedureIntf, okProcedureImpl,
-    okTrigger, okPackage, okDML);
+    okTrigger, okPackage, okDML, okPrivilege, okException);
   TExecResult = (erNone, erOk, erError);
 
   TStatementItem = class(TCollectionItem)
@@ -118,9 +128,13 @@ type
     function Update_NotNull(StatementKind: TStatementKind; const TableName: string; Fields: TStrings): TStatementItem;
     //
     function Comment(ObjectKind: TObjectKind; const objectTypeStr: string; item: TzMetadataItem): TStatementItem;
-    // Istruzioni gia' scritte, per esempio da zMetadata.Alter, che porta da
-    // se' SET TERM attorno ai corpi: non vanno dentro un blocco SET TERM.
+    // Istruzioni già scritte, per esempio da zMetadata.Alter, che porta da
+    // sé SET TERM attorno ai corpi: non vanno dentro un blocco SET TERM.
     function AddText(ObjectKind: TObjectKind; const ObjectName: string; StatementKind: TStatementKind; const Text: string): TStatementItem;
+    // ZC 26.11.2026: istruzioni dei permessi, una voce per istruzione, nell'ordine di
+    // TzmdPrivilegeScript.ChangesStatements (REVOKE dei permessi in piu', REVOKE delle
+    // opzioni, GRANT). Restituisce quante voci ha aggiunto.
+    function AddPrivileges(Changes: TzmdPrivilegeChanges): Integer;
     // varie
     function AddSeparator: TStatementItem;
     function AddMessage(const msg: string): TStatementItem;
@@ -175,6 +189,11 @@ begin
       result := 'Drop';
     skComment:
       result := 'Comment';
+    // ZC 26.11.2026
+    skGrant:
+      result := 'Grant';
+    skRevoke:
+      result := 'Revoke';
   end;
 end;
 
@@ -217,6 +236,11 @@ begin
       result := 'trigger';
     okDML:
       result := 'DML';
+    // ZC 26.11.2026
+    okPrivilege:
+      result := 'privilege';
+    okException:
+      result := 'exception';
   end;
 end;
 
@@ -298,6 +322,40 @@ end;
 function TStatements.AddText(ObjectKind: TObjectKind; const ObjectName: string; StatementKind: TStatementKind; const Text: string): TStatementItem;
 begin
   result := AddStatement(ObjectKind, ObjectName, StatementKind, TrimRight(Text));
+end;
+
+function TStatements.AddPrivileges(Changes: TzmdPrivilegeChanges): Integer;
+
+  procedure AddLines(Lines: TStrings; StatementKind: TStatementKind);
+  var
+    Index: Integer;
+  begin
+    for Index := 0 to Lines.Count - 1 do
+      AddStatement(okPrivilege, '', StatementKind, Lines[Index]);
+  end;
+
+var
+  Lines: TStringList;
+begin
+  result := 0;
+
+  if not Assigned(Changes) or Changes.IsEmpty then
+    Exit;
+
+  Lines := TStringList.Create;
+  try
+    TzmdPrivilegeScript.RevokeStatements(Changes.ToRevoke, Lines, false);
+    TzmdPrivilegeScript.RevokeStatements(Changes.ToRevokeOption, Lines, true);
+    AddLines(Lines, skRevoke);
+    result := Lines.Count;
+
+    Lines.Clear;
+    TzmdPrivilegeScript.GrantStatements(Changes.ToGrant, Lines);
+    AddLines(Lines, skGrant);
+    result := result + Lines.Count;
+  finally
+    FreeAndNil(Lines);
+  end;
 end;
 
 function TStatements.AlterDomainAddCheckConstraint(domain: TzmdDomain): TStatementItem;

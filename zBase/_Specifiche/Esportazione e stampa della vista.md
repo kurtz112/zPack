@@ -1,8 +1,8 @@
 ---
 area: Esportazione e stampa della vista
 progetto: zBase
-aggiornato: 2026-11-01
-rilascio: OUT/20261101-specifiche-vive-zdbview/001
+aggiornato: 2026-11-29
+rilascio: Ticket_Gesty/356 - Modulo Orientamento/015
 ---
 
 # Esportazione e stampa della vista
@@ -14,7 +14,12 @@ Questa specifica descrive l'esportazione dei dati di una `TzDbView` (Excel, CSV,
 **Test che coprono quest'area.** Nessuna: tutto richiede griglia, finestre di dialogo o librerie di terzi.
 
 ## ZDBVIEW-ESP-001 Scelta del formato e del file
-`ExportView2Excel` apre la finestra «Salva con nome» con cinque tipi (`InitExcelExportDialog`, nell'ordine: XLSX solo dati, XLSX completo, XLS completo, XLS solo dati, CSV), cartella iniziale la cartella personale dell'utente, richiesta di conferma se il file esiste, percorso obbligatoriamente esistente e file non di sola lettura. L'esportazione scrive prima in un **file temporaneo** (per i terminal server) e poi lo copia sul nome scelto, sostituendo l'eventuale file esistente; il temporaneo si cancella sempre. Alla fine chiede se aprire il file generato.
+`ExportView2Excel` apre la finestra «Salva con nome» con cinque tipi (`InitExcelExportDialog`, nell'ordine: XLSX solo dati, XLSX completo, XLS solo dati, XLS completo, CSV: lo stesso ordine di `TViewExportType`, su cui si calcola `FilterIndex - 1`; corretto il 2026-11-18, voce R-210), cartella iniziale la cartella personale dell'utente, richiesta di conferma se il file esiste, percorso obbligatoriamente esistente e file non di sola lettura. L'esportazione scrive prima in un **file temporaneo** (per i terminal server) e poi lo copia sul nome scelto, sostituendo l'eventuale file esistente; il temporaneo si cancella sempre. Alla fine chiede se aprire il file generato.
+
+### Scenario: XLS completo
+- **Dato** la finestra «Salva con nome»
+- **Quando** l'utente sceglie «XLS (completo)»
+- **Allora** l'esportazione usa la griglia DevExpress con formattazione (`ExportViewExcel97Full`), non quella «solo dati»
 
 ### Scenario: file esistente
 - **Dato** un file con lo stesso nome nella cartella scelta
@@ -22,7 +27,21 @@ Questa specifica descrive l'esportazione dei dati di una `TzDbView` (Excel, CSV,
 - **Allora** il file vecchio viene sostituito dal nuovo e il temporaneo sparisce
 
 ## ZDBVIEW-ESP-002 Solo dati: colonne e record
-Le esportazioni «solo dati» (XLSX, XLS, e CSV nel formato `etCSV` di QExport4) riportano le colonne **visibili** della vista, con l'intestazione `Caption` della colonna e il campo `DataBinding.FieldName`, e tutti i record del dataset. L'ora si formatta `hh:mm`. Per XLS e XLSX i valori troppo lunghi per una cella si tagliano (`AutoTruncateValue`, richiesta del 2025-06-14). Durante l'esportazione una finestra di avanzamento permette di annullare con conferma.
+Le esportazioni «solo dati» (XLSX, XLS, e CSV nel formato `etCSV` di QExport4) riportano le colonne **visibili** della vista, individuate dal campo `DataBinding.FieldName`, e tutti i record del dataset. L'ora si formatta `hh:mm`. Per XLS e XLSX i valori troppo lunghi per una cella si tagliano (`AutoTruncateValue`, richiesta del 2025-06-14). Durante l'esportazione una finestra di avanzamento permette di annullare con conferma.
+
+**XLSX e XLS** (Mantis #356, 2026-11-29): l'intestazione è la didascalia (`Caption`) della colonna in griglia; se è vuota resta il `DisplayLabel` del campo. Nelle colonne a elenco di scelta (editor `TcxImageComboBox`, cioè le picklist con e senza icona, e `TcxRadioGroup`) la cella riporta come testo la **descrizione** mostrata in griglia, anche quando il codice è un numero; un valore che non è nell'elenco, o senza descrizione, resta il codice. Le altre colonne conservano il loro tipo (date e numeri restano date e numeri). Le colonne di ricerca (lookup) in griglia mostrano il valore del campo, e quello si esporta.
+
+**CSV:** non cambia: riporta i valori dei campi (i codici, non le descrizioni) e come intestazione il `DisplayLabel` del campo, perché è un formato di scambio dati. Lo stesso vale per il comando «Esporta» (ZDBVIEW-ESP-004), che passa a QExport4 le didascalie senza il nome del campo: la libreria le ignora.
+
+### Scenario: colonna con picklist
+- **Dato** una vista con la colonna `STATO` a picklist, intestata «Stato», con il valore `AMM` descritto «Ammesso»
+- **Quando** si esporta «XLSX (solo dati)» o «XLS (solo dati)»
+- **Allora** la prima riga del file ha l'intestazione «Stato» e la cella contiene «Ammesso»
+
+### Scenario: stesso elenco in CSV
+- **Dato** la stessa vista
+- **Quando** si esporta «CSV»
+- **Allora** la cella contiene `AMM`
 
 ### Scenario: colonna nascosta
 - **Dato** una vista con la colonna `NOTE` nascosta
@@ -58,7 +77,6 @@ Si decidono nella voce R-210 di `Attivita Rinviate.md`; quelle marcate «dedotta
 
 | Codice | Divergenza | Conseguenza |
 |---|---|---|
-| DIV-ESP-1 🟡 (dedotta) | Nella finestra «Salva con nome» l'ordine dei tipi (XLSX solo dati, XLSX completo, **XLS completo, XLS solo dati**, CSV) non coincide con quello dell'enumerazione `TViewExportType` (XLSX dati, XLSX completo, **XLS dati, XLS completo**, CSV) su cui `ExportView2Excel` calcola `FilterIndex - 1` | Chi sceglie «XLS (completo)» ottiene l'esportazione «solo dati», e viceversa |
 | DIV-ESP-2 🟡 (dedotta) | `ExportGridData` non ha `try/finally`: se l'esportazione solleva un errore (disco pieno, utente che annulla con `Abort` dalla finestra di avanzamento) la griglia resta fuori da `GridMode`, senza filtro e con l'evento di cambio filtro scollegato | Dopo un'esportazione annullata la vista è lenta e i filtri successivi non si applicano alla query, fino a riaprire la vista |
 | DIV-ESP-3 🟡 (dedotta) | `GetExportedFields` scorre `Columns[i]` per indice di creazione e non `VisibleColumns` per ordine di visualizzazione; la stampa invece rispetta l'ordine a video | L'esportazione «solo dati» ha le colonne in un ordine diverso da quello che l'utente vede e ha scelto |
 | DIV-ESP-4 🟢 (dedotta) | Le etichette della finestra di avanzamento (`TdxExportHandler.Create`) sono sbagliate: `vetExcel97Data` dice «XLSX (solo dati)», `vetExcel97Full` «XLS (solo dati)», `vetExcel2007Data` «XLSX (completo)», `vetExcel2007Full` «XLS (completo)» | Il messaggio mostrato durante l'esportazione non dice il formato vero |

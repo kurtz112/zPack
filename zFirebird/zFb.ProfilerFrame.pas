@@ -82,8 +82,8 @@ type
     constructor Create(aOwner: TComponent); override;
     destructor Destroy; override;
 
-    // Comandi. False se non e' stato fatto niente (manca la sessione,
-    // annullato, niente selezionato, errore gia' mostrato). Gli errori del
+    // Comandi. False se non è stato fatto niente (manca la sessione,
+    // annullato, niente selezionato, errore già mostrato). Gli errori del
     // server nelle eliminazioni risalgono.
     function CanRefresh: Boolean;
     function RefreshSessions: Boolean;
@@ -253,7 +253,7 @@ begin
 
   if (Operation = opRemove) and Assigned(FSession) and (AComponent = FSession) then
   begin
-    // il profilatore ha la sua notifica e libera da se' i dataset; il
+    // il profilatore ha la sua notifica e libera da sé i dataset; il
     // modello dei metadati sparisce con la sessione
     FSession := nil;
 
@@ -308,7 +308,7 @@ begin
   end;
 
   // senza ascoltatore gli errori si mostrano, gli esiti vanno al registro
-  // dell'ospite se c'e'
+  // dell'ospite se c'è
   if IsError then
   begin
     ConfirmOk(Text, TMsgDlgType.mtError);
@@ -355,7 +355,7 @@ begin
 end;
 
 // Rilegge l'elenco; ProfileIdToSelect diverso da 0 sceglie quella sessione,
-// altrimenti resta quella selezionata prima, se c'e' ancora.
+// altrimenti resta quella selezionata prima, se c'è ancora.
 function TzFbProfilerFrame.ReadSessions(const ProfileIdToSelect: Int64): Boolean;
 var
   DaSelezionare: Int64;
@@ -500,7 +500,7 @@ begin
 
   if not Riuscita then
   begin
-    // la sessione e' stata chiusa e scaricata anche con l'errore
+    // la sessione è stata chiusa e scaricata anche con l'errore
     RefreshSessions;
     Exit;
   end;

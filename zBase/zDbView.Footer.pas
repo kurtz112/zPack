@@ -223,7 +223,13 @@ begin
         if Origin = '' then
           Continue;
 
-        Str.Add(s + '(' + Origin + ') ' + Column.Name);
+        // R-210 - 2026-11-18 (DIV-TOT-1): se la vista ha GROUP BY, HAVING, UNION, DISTINCT, FIRST o ROWS,
+        // CountSelect la racchiude in una tabella derivata (CONTEGGIO_RIGHE) e la colonna d'origine non
+        // esiste piu' fuori dalla sottoquery: si somma la colonna del risultato, che ha il nome del campo.
+        if ContainsText(SqlFrom, 'CONTEGGIO_RIGHE') then
+          Str.Add(s + '(CONTEGGIO_RIGHE.' + Column.Name + ') ' + Column.Name)
+        else
+          Str.Add(s + '(' + Origin + ') ' + Column.Name);
       end;
 
     if Str.count = 0 then

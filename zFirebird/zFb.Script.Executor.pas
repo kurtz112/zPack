@@ -2,69 +2,88 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-15
+// Ultima modifica: 2026-11-19
 // ---------------------------------------------------------------------------
 unit zFb.Script.Executor;
 
 // Esecutore unico degli script SQL della libreria.
 //
-// Viene da zFbScript.Esecutore (2026-10-27), scelto come base perche' e' il
-// piu' affidabile delle quattro copie (zFbScript, GestyTools, zFbScriptRunner
+// Viene da zFbScript.Esecutore (2026-10-27), scelto come base perché è il
+// più affidabile delle quattro copie (zFbScript, GestyTools, zFbScriptRunner
 // di zFIB, TFDScript diretto in WT). Rispetto all'originale non dipende da
 // zFbScript: la connessione arriva in uno di due modi.
-//  - Prestata (Create): una TFDConnection gia' aperta da chi ospita
+//  - Prestata (Create): una TFDConnection già aperta da chi ospita
 //    l'esecutore, come la sessione di zFbExpert o la connessione di
 //    GestyTools. L'esecutore non la apre e non la chiude, e non ne cambia la
 //    transazione predefinita: usa una transazione sua sulla stessa
 //    connessione. SET NAMES, SET SQL DIALECT e SET CLIENTLIB si ignorano con
-//    un avviso, perche' la connessione e' gia' aperta.
+//    un avviso, perché la connessione è già aperta.
 //  - Propria (CreaConFabbrica): l'esecutore apre la connessione alla prima
 //    esecuzione chiamando la fabbrica con i parametri, che SET NAMES,
 //    SET SQL DIALECT e SET CLIENTLIB possono cambiare prima dell'apertura; la
-//    chiude Disconnetti. E' il modo di zFbScript.
+//    chiude Disconnetti. È il modo di zFbScript.
 //
-// Non mostra niente da se': messaggi, errori e risultati delle SELECT
+// Non mostra niente da sé: messaggi, errori e risultati delle SELECT
 // escono come eventi, e chi lo ospita decide dove metterli. Fra
 // un'istruzione e l'altra chiama OnAvanzamento, dove l'interfaccia si
-// ridisegna e puo' chiedere l'interruzione (Interrompi).
+// ridisegna e può chiedere l'interruzione (Interrompi).
 //
 // A capo: le istruzioni DDL (CREATE, ALTER, RECREATE...) vanno al server
 // con isc_dsql_execute_immediate, senza passare dal preprocessore di
 // FireDAC, che riscrive sempre gli a capo in LF (TFDPhysPreprocessor,
 // piTransformEOLs, nessuna opzione lo spegne). Il sorgente di procedure,
 // trigger, viste e package resta nel database con gli a capo dello script:
-// CRLF se lo script e' CRLF, come con IBExpert.
+// CRLF se lo script è CRLF, come con IBExpert.
 //
-// Lavoro sul server in un thread: ogni chiamata che puo' durare
+// Lavoro sul server in un thread: ogni chiamata che può durare
 // (l'istruzione, le conferme) gira in un thread secondario, e il thread
-// principale aspetta. Se OnAttesa e' assegnato lo chiama ogni quarto di
-// secondo, e li' la finestra si ridisegna e mostra da quanto e' in corso
+// principale aspetta. Se OnAttesa è assegnato lo chiama ogni quarto di
+// secondo, e lì la finestra si ridisegna e mostra da quanto è in corso
 // l'istruzione; senza OnAttesa aspetta e basta. La connessione la usa un
 // solo thread per volta: il principale non la tocca mentre aspetta, e chi
 // ospita l'esecutore con una connessione prestata non deve usarla da
 // OnAttesa. Interrompi, durante un'istruzione, la annulla sul server
 // (fb_cancel_operation, TIBDatabase.Cancel): l'istruzione finisce con un
 // errore di annullamento e la transazione si annulla come per un errore.
+// Il thread secondario è uno solo per esecutore, creato alla prima chiamata
+// e riusato fino a Disconnetti: fino al 2026-11-19 ne nasceva uno per ogni
+// istruzione, e in un programma a finestre la sola chiusura di un thread
+// costa molto più dell'istruzione (misurato in zFbScript: 155 ms di chiusura
+// e 10 di avvio contro 4 ms sul server, cioè 5.000 INSERT in 500 secondi).
+// Chi assegna OnAttesa deve smaltire lì i messaggi di Windows
+// (Application.ProcessMessages): finché restano in coda l'attesa riparte
+// subito, e il thread principale gira a vuoto fino alla fine
+// dell'istruzione.
+//
+// Istruzioni senza righe: dal 2026-11-19 non passano più da
+// TFDQuery.OpenOrExecute. Quel metodo prova ad aprire un cursore e, se
+// l'istruzione non restituisce righe (INSERT, UPDATE, DELETE...), la esegue
+// e poi solleva e inghiotte un'eccezione. In un programma che registra la
+// pila di ogni eccezione (zPack lo fa) un'eccezione costa millisecondi:
+// misurati 3,5 ms a istruzione contro 0,2 del lavoro sul server. Ora
+// l'istruzione si prepara, si guarda se ha colonne di uscita
+// (RestituisceRighe) e si chiama Open oppure ExecSQL. Con le due correzioni
+// 5.000 INSERT in zFbScript passano da 500 a meno di 5 secondi.
 //
 // Transazioni:
-//  - ogni esecuzione (EseguiTesto) e' un'unita' di lavoro: le istruzioni
+//  - ogni esecuzione (EseguiTesto) è un'unità di lavoro: le istruzioni
 //    girano in una transazione READ COMMITTED aperta alla prima istruzione e
 //    confermata alla fine, come uno script in IBEScript;
 //  - AUTODDL (Impostazioni.AutoDdl, di norma attivo come in isql e
 //    IBExpert): dopo ogni istruzione DDL riuscita la transazione si
-//    conferma, cosi' le istruzioni successive vedono gli oggetti appena
+//    conferma, così le istruzioni successive vedono gli oggetti appena
 //    creati. Conferma anche le DML eseguite prima, come fa isql. Spento,
 //    tutto lo script resta in una transazione, e un errore non lascia niente
-//    a meta' (installazione del package META);
+//    a metà (installazione del package META);
 //  - COMMIT, ROLLBACK (anche WORK e RETAIN) dello script agiscono sulla
 //    transazione; ROLLBACK TO SAVEPOINT e SAVEPOINT vanno al server;
 //  - al primo errore si annulla la transazione e ci si ferma, a meno di
 //    Continua (o SET BAIL OFF nello script): allora si prosegue e alla
-//    fine si conferma quello che e' riuscito. L'interruzione chiesta
+//    fine si conferma quello che è riuscito. L'interruzione chiesta
 //    dall'utente annulla come un errore;
 //  - con Prova tutto resta in una transazione, AUTODDL spento e COMMIT
 //    ignorati, e alla fine si annulla. Uno script che usa un oggetto creato
-//    da se' stesso fallisce in prova anche se nella realta' funzionerebbe:
+//    da sé stesso fallisce in prova anche se nella realta' funzionerebbe:
 //    senza conferma Firebird non rende disponibile l'oggetto ("Table
 //    unknown", verificato su Firebird 5.0.3). Per quegli script il collaudo
 //    si fa su una copia del database.
@@ -87,7 +106,7 @@ uses
   zFb.Script.Splitter;
 
 type
-  // Connessione al database fallita o non aperta: non e' un errore dello
+  // Connessione al database fallita o non aperta: non è un errore dello
   // script.
   EzFbErroreConnessione = class(Exception);
 
@@ -110,8 +129,8 @@ type
     // fermata da un errore, da EXIT/QUIT o dall'utente
     Fermata: Boolean;
     Interrotta: Boolean;
-    // la transazione e' stata annullata (errore, QUIT, interruzione, prova):
-    // quello che non era gia' confermato non e' nel database
+    // la transazione è stata annullata (errore, QUIT, interruzione, prova):
+    // quello che non era già confermato non è nel database
     Annullata: Boolean;
     // risultati mostrati (SELECT, EXECUTE BLOCK con SUSPEND, procedure con
     // valori di uscita)
@@ -144,7 +163,7 @@ type
   TzFbEventoMessaggioScript = procedure(Sender: TObject; Tipo: TzFbTipoMessaggioScript; const NomeFile: string; Riga: Integer; const Testo: string)
     of object;
 
-  // DataSet e' aperto e contiene le righe lette (al massimo RigheMassime);
+  // DataSet è aperto e contiene le righe lette (al massimo RigheMassime);
   // va copiato durante l'evento, subito dopo si chiude.
   TzFbEventoRisultatoScript = procedure(Sender: TObject; const NomeFile: string; Riga: Integer; const TestoIstruzione: string; DataSet: TDataSet;
     Tagliato: Boolean; Millisecondi: Int64) of object;
@@ -178,12 +197,15 @@ type
     // annulla l'istruzione in corso
     FSulServer: Boolean;
     // avanzamento per chi mostra l'attesa: istruzione n di m dello script
-    // corrente, la sua riga, da quando e' partita
+    // corrente, la sua riga, da quando è partita
     FNumeroIstruzione: Integer;
     FTotaleIstruzioni: Integer;
     FRigaCorrente: Integer;
     FCronometroIstruzione: TStopwatch;
     FCronometroTotale: TStopwatch;
+    // il thread che lavora sul server (TzFbLavoroSulServer), creato da
+    // SulServer alla prima chiamata e liberato da FermaLavoratore
+    FLavoratore: TThread;
 
     FOnMessaggio: TzFbEventoMessaggioScript;
     FOnRisultato: TzFbEventoRisultatoScript;
@@ -195,6 +217,7 @@ type
     function ConnessioneAperta: Boolean;
 
     procedure SulServer(const Lavoro: TProc);
+    procedure FermaLavoratore;
     procedure ConfermaTransazione;
 
     procedure IniziaTransazione;
@@ -205,6 +228,7 @@ type
     procedure EseguiIstruzione(const Istruzione: TzFbIstruzioneScript);
     procedure EseguiSulServer(const Istruzione: TzFbIstruzioneScript; const Parole: TArray<string>);
     procedure EseguiConservandoACapo(const Testo: string);
+    function RestituisceRighe(out Certo: Boolean): Boolean;
     function GestisciSet(const Istruzione: TzFbIstruzioneScript; const Parole: TArray<string>): Boolean;
     procedure GestisciFineTransazione(const Istruzione: TzFbIstruzioneScript; const Parole: TArray<string>);
     procedure GestisciInput(const Istruzione: TzFbIstruzioneScript);
@@ -227,20 +251,20 @@ type
     // passano ai parametri della connessione propria (dal 2026-11-15). Serve
     // solo prima dell'apertura: chi apre la connessione prima di EseguiTesto
     // (zFbScript, per mostrare l'attesa) la chiama prima di Connetti;
-    // EseguiTesto la chiama da se' se la connessione non e' ancora aperta.
-    // Con la connessione prestata o gia' aperta non fa niente.
+    // EseguiTesto la chiama da sé se la connessione non è ancora aperta.
+    // Con la connessione prestata o già aperta non fa niente.
     procedure ApplicaImpostazioniIniziali(const Testo: string);
 
-    // Con la connessione propria la apre se non lo e' gia'; con quella
+    // Con la connessione propria la apre se non lo è già; con quella
     // prestata controlla che sia aperta. Solleva EzFbErroreConnessione.
     procedure Connetti;
-    // Annulla la transazione dell'esecutore se e' rimasta aperta; con la
+    // Annulla la transazione dell'esecutore se è rimasta aperta; con la
     // connessione propria la chiude.
     procedure Disconnetti;
 
-    // Esegue un testo come unita' di lavoro. NomeFile serve agli INPUT
+    // Esegue un testo come unità di lavoro. NomeFile serve agli INPUT
     // relativi e ai messaggi (vuoto per un testo mai salvato);
-    // RigaIniziale e' la riga del testo nell'editor (per la selezione).
+    // RigaIniziale è la riga del testo nell'editor (per la selezione).
     function EseguiTesto(const Testo, NomeFile: string; RigaIniziale: Integer; const Impostazioni: TzFbImpostazioniEsecuzione): TzFbEsitoEsecuzione;
 
     // Chiesta da OnAvanzamento, OnAttesa o da un pulsante: un'istruzione in
@@ -268,7 +292,7 @@ type
     property OnAvanzamento: TNotifyEvent read FOnAvanzamento write FOnAvanzamento;
     // Chiamato nel thread principale mentre il server lavora, all'inizio e
     // poi ogni quarto di secondo: la finestra si ridisegna e aggiorna il
-    // tempo trascorso
+    // tempo trascorso. Deve smaltire i messaggi di Windows (vedi in testa)
     property OnAttesa: TNotifyEvent read FOnAttesa write FOnAttesa;
   end;
 
@@ -281,6 +305,7 @@ uses
   Winapi.Windows,
   System.IOUtils,
   System.StrUtils,
+  System.SyncObjs,
   System.RegularExpressions,
   System.Generics.Collections,
   FireDAC.Stan.Intf,
@@ -288,6 +313,7 @@ uses
   FireDAC.Stan.Param,
   FireDAC.Stan.Error,
   FireDAC.DApt,
+  FireDAC.Phys.IBBase,
   FireDAC.Phys.IBWrapper;
 
 const
@@ -314,7 +340,7 @@ begin
   Result := False;
 end;
 
-// Prime parole dell'istruzione, in maiuscolo, finche' sono parole separate
+// Prime parole dell'istruzione, in maiuscolo, finché sono parole separate
 // da spazi: bastano a riconoscere il comando.
 function PrimeParole(const Testo: string; Quante: Integer): TArray<string>;
 var
@@ -430,6 +456,7 @@ end;
 
 destructor TzFbEsecutoreScript.Destroy;
 begin
+  // Disconnetti ferma anche il thread di lavoro
   Disconnetti;
 
   inherited;
@@ -440,8 +467,8 @@ begin
   Result := Assigned(FDatabase) and FDatabase.Connected;
 end;
 
-// Vero quando SET NAMES, SET SQL DIALECT e SET CLIENTLIB non possono piu'
-// valere: la connessione prestata e' aperta per definizione, quella propria
+// Vero quando SET NAMES, SET SQL DIALECT e SET CLIENTLIB non possono più
+// valere: la connessione prestata è aperta per definizione, quella propria
 // dopo la prima esecuzione.
 function TzFbEsecutoreScript.ConnessioneAperta: Boolean;
 begin
@@ -474,7 +501,7 @@ begin
   FQuery.Transaction := FTransazione;
   FQuery.UpdateTransaction := FTransazione;
 
-  // il testo va al server cosi' com'e': niente parametri ":nome" (i corpi
+  // il testo va al server così com'è: niente parametri ":nome" (i corpi
   // PSQL ne sono pieni), niente macro "!nome" e "&nome", niente sequenze
   // di escape "{fn ...}"
   FQuery.ResourceOptions.ParamCreate := False;
@@ -513,7 +540,7 @@ begin
   if FPrestata then
   begin
     if not FDatabase.Connected then
-      raise EzFbErroreConnessione.Create('la connessione a ' + FParametri.Descrizione + ' non e'' aperta');
+      raise EzFbErroreConnessione.Create('la connessione a ' + FParametri.Descrizione + ' non è aperta');
 
     PreparaComandi;
     Exit;
@@ -528,7 +555,7 @@ begin
   except
     on E: Exception do
     begin
-      // un tentativo a meta' non deve restare: il prossimo riparte da zero
+      // un tentativo a metà non deve restare: il prossimo riparte da zero
       LiberaComandi;
       FreeAndNil(FDatabase);
       raise EzFbErroreConnessione.Create('connessione a ' + FParametri.Descrizione + ' non riuscita: ' + TestoErroreScript(E));
@@ -538,6 +565,8 @@ end;
 
 procedure TzFbEsecutoreScript.Disconnetti;
 begin
+  // prima il thread di lavoro: e' l'unico altro che usa la connessione
+  FermaLavoratore;
   LiberaComandi;
 
   if not FPrestata then
@@ -552,13 +581,13 @@ begin
   FInterrompi := True;
 
   // fb_cancel_operation si chiama da un thread diverso da quello che
-  // aspetta il server: qui e' il principale, mentre il secondario e' fermo
+  // aspetta il server: qui è il principale, mentre il secondario è fermo
   // nella chiamata al client
   if FSulServer and Assigned(FDatabase) and FDatabase.Connected then
     try
       TIBDatabase(FDatabase.ConnectionIntf.CliObj).Cancel;
     except
-      // niente da annullare (l'istruzione e' appena finita): resta la
+      // niente da annullare (l'istruzione è appena finita): resta la
       // fermata prima dell'istruzione successiva
     end;
 end;
@@ -574,47 +603,96 @@ begin
 end;
 
 type
-  // Il lavoro sul server di SulServer. L'eccezione resta al thread e la
-  // rilancia chi aspetta, nel thread principale
+  // Il thread che lavora sul server per SulServer: uno per esecutore, che
+  // aspetta un lavoro, lo esegue, segnala la fine e torna ad aspettare (vedi
+  // in testa perche' non uno per istruzione). L'eccezione del lavoro resta
+  // al thread e la rilancia chi aspetta, nel thread principale
   TzFbLavoroSulServer = class(TThread)
   private
     FLavoro: TProc;
     FErrore: TObject;
+    // c'e' un lavoro da fare, oppure il thread deve finire
+    FRichiesta: TEvent;
+    // il lavoro affidato con Avvia e' finito
+    FFinito: TEvent;
   protected
     procedure Execute; override;
+    procedure TerminatedSet; override;
   public
-    constructor Create(const Lavoro: TProc);
+    constructor Create;
     destructor Destroy; override;
+    // Un lavoro per volta: il successivo solo dopo che Finito e' scattato
+    procedure Avvia(const Lavoro: TProc);
     // da rilanciare: chi la prende diventa proprietario
     function PrendiErrore: TObject;
+    property Finito: TEvent read FFinito;
   end;
 
-constructor TzFbLavoroSulServer.Create(const Lavoro: TProc);
+constructor TzFbLavoroSulServer.Create;
 begin
-  FLavoro := Lavoro;
+  // prima del thread, che parte subito e li usa
+  FRichiesta := TEvent.Create(nil, False, False, '');
+  FFinito := TEvent.Create(nil, True, False, '');
+
   inherited Create(False);
 end;
 
 destructor TzFbLavoroSulServer.Destroy;
 begin
-  FErrore.Free;
-
+  // ferma il thread e lo aspetta: gli eventi servono fino a quel momento
   inherited;
+
+  FErrore.Free;
+  FRichiesta.Free;
+  FFinito.Free;
+end;
+
+procedure TzFbLavoroSulServer.TerminatedSet;
+begin
+  // sveglia il thread fermo in attesa di un lavoro
+  FRichiesta.SetEvent;
 end;
 
 procedure TzFbLavoroSulServer.Execute;
 begin
-  try
-    FLavoro();
-  except
-    FErrore := AcquireExceptionObject;
+  while not Terminated do
+  begin
+    FRichiesta.WaitFor(INFINITE);
+
+    if Terminated then
+      Break;
+
+    try
+      try
+        FLavoro();
+      except
+        FErrore := AcquireExceptionObject;
+      end;
+    finally
+      FLavoro := nil;
+      FFinito.SetEvent;
+    end;
   end;
+end;
+
+procedure TzFbLavoroSulServer.Avvia(const Lavoro: TProc);
+begin
+  FreeAndNil(FErrore);
+  FFinito.ResetEvent;
+  FLavoro := Lavoro;
+  FRichiesta.SetEvent;
 end;
 
 function TzFbLavoroSulServer.PrendiErrore: TObject;
 begin
   Result := FErrore;
   FErrore := nil;
+end;
+
+procedure TzFbEsecutoreScript.FermaLavoratore;
+begin
+  // nessun lavoro puo' essere in corso: SulServer non esce prima della fine
+  FreeAndNil(FLavoratore);
 end;
 
 procedure TzFbEsecutoreScript.SulServer(const Lavoro: TProc);
@@ -630,29 +708,33 @@ begin
   if Assigned(FOnAttesa) then
     FOnAttesa(Self);
 
-  Lavoratore := TzFbLavoroSulServer.Create(Lavoro);
+  if not Assigned(FLavoratore) then
+    FLavoratore := TzFbLavoroSulServer.Create;
+
+  Lavoratore := TzFbLavoroSulServer(FLavoratore);
+  Lavoratore.Avvia(Lavoro);
+  FSulServer := True;
   try
-    FSulServer := True;
     try
-      Maniglia := Lavoratore.Handle;
+      Maniglia := Lavoratore.Finito.Handle;
 
       // MsgWaitForMultipleObjects si sveglia anche per i messaggi della
       // finestra: il disegno e i clic su Interrompi non aspettano il quarto
       // di secondo. Senza OnAttesa nessuno toglierebbe i messaggi dalla
-      // coda, e l'attesa ripartirebbe subito: si aspetta il thread e basta
+      // coda, e l'attesa ripartirebbe subito: si aspetta il lavoro e basta
       if Assigned(FOnAttesa) then
         while MsgWaitForMultipleObjects(1, Maniglia, False, 250, QS_ALLINPUT) <> WAIT_OBJECT_0 do
           FOnAttesa(Self);
-
-      Lavoratore.WaitFor;
     finally
-      FSulServer := False;
+      // anche se OnAttesa ha sollevato un'eccezione: non si esce mentre il
+      // thread sta ancora usando la connessione
+      Lavoratore.Finito.WaitFor(INFINITE);
     end;
-
-    Errore := Lavoratore.PrendiErrore;
   finally
-    Lavoratore.Free;
+    FSulServer := False;
   end;
+
+  Errore := Lavoratore.PrendiErrore;
 
   if Assigned(Errore) then
     raise Errore;
@@ -745,7 +827,7 @@ var
   Cronometro: TStopwatch;
 begin
   if FInEsecuzione then
-    raise Exception.Create('un''esecuzione e'' gia'' in corso su questa connessione');
+    raise Exception.Create('un''esecuzione è già in corso su questa connessione');
 
   FImpostazioni := Impostazioni;
   FAutoDdl := Impostazioni.AutoDdl and not Impostazioni.Prova;
@@ -773,7 +855,7 @@ begin
     // la connessione si controlla qui e non alla prima istruzione: un errore
     // di connessione deve uscire subito, non come errore di riga. Prima di
     // aprirla si leggono i SET NAMES, SET SQL DIALECT e SET CLIENTLIB in
-    // testa allo script, che altrimenti troverebbero la connessione gia'
+    // testa allo script, che altrimenti troverebbero la connessione già
     // aperta e sarebbero ignorati
     ApplicaImpostazioniIniziali(Testo);
 
@@ -781,8 +863,8 @@ begin
 
     EseguiIstruzioni(Testo, RigaIniziale);
 
-    // anche quando l'istruzione annullata dal server ha gia' fermato
-    // l'esecuzione come un errore: per chi legge l'esito e' un'interruzione
+    // anche quando l'istruzione annullata dal server ha già fermato
+    // l'esecuzione come un errore: per chi legge l'esito è un'interruzione
     if FInterrompi then
     begin
       FEsito.Interrotta := True;
@@ -797,7 +879,7 @@ begin
     if not FFermato then
     begin
       if Impostazioni.Prova then
-        Annulla('prova: transazione annullata, il database non e'' stato modificato')
+        Annulla('prova: transazione annullata, il database non è stato modificato')
       else if Assigned(FTransazione) and FTransazione.Active then
       begin
         ConfermaTransazione;
@@ -826,7 +908,7 @@ var
 begin
   Istruzioni := DividiScript(Testo);
 
-  // l'avanzamento e' dello script corrente: con INPUT conta le istruzioni
+  // l'avanzamento è dello script corrente: con INPUT conta le istruzioni
   // del file incluso, poi torna a quelle di chi lo include
   NumeroPrecedente := FNumeroIstruzione;
   TotalePrecedente := FTotaleIstruzioni;
@@ -913,13 +995,13 @@ begin
 
   if (Parole[0] = 'CONNECT') or ((Parole[0] = 'CREATE') and ((Parole[1] = 'DATABASE') or (Parole[1] = 'SCHEMA'))) or
     ((Parole[0] = 'DROP') and (Parole[1] = 'DATABASE')) then
-    Errore(Istruzione, Format('%s non ammesso: il database e'' gia'' scelto e uno script non lo puo'' cambiare', [Trim(Parole[0] + ' ' + Parole[1])]))
+    Errore(Istruzione, Format('%s non ammesso: il database è già scelto e uno script non lo può cambiare', [Trim(Parole[0] + ' ' + Parole[1])]))
   else if InElenco(Parole[0], ComandiIsql) then
-    Errore(Istruzione, Format('%s e'' un comando interattivo di isql, non SQL: non si esegue', [Parole[0]]))
+    Errore(Istruzione, Format('%s è un comando interattivo di isql, non SQL: non si esegue', [Parole[0]]))
   else if (Parole[0] = 'EXECUTE') and (Parole[1] = 'IBEBLOCK') then
-    Errore(Istruzione, 'EXECUTE IBEBLOCK e'' un''estensione di IBExpert: serve IBEScript')
+    Errore(Istruzione, 'EXECUTE IBEBLOCK è un''estensione di IBExpert: serve IBEScript')
   else if (Parole[0] = 'SET') and (Parole[1] = 'TRANSACTION') then
-    Errore(Istruzione, 'SET TRANSACTION non supportato: la transazione dello script e'' sempre READ COMMITTED')
+    Errore(Istruzione, 'SET TRANSACTION non supportato: la transazione dello script è sempre READ COMMITTED')
   else
   begin
     EseguiSulServer(Istruzione, Parole);
@@ -933,11 +1015,11 @@ end;
 
 // Fino al 2026-11-15 SET NAMES, SET SQL DIALECT e SET CLIENTLIB in testa a
 // uno script erano sempre ignorati: EseguiTesto apre la connessione prima
-// della prima istruzione (gia' cosi' in zFbScript.Esecutore), e i comandi
+// della prima istruzione (già così in zFbScript.Esecutore), e i comandi
 // trovavano la connessione aperta. Qui si leggono le istruzioni iniziali,
-// finche' sono comandi SET gestiti dall'esecutore, e i tre parametri di
+// finché sono comandi SET gestiti dall'esecutore, e i tre parametri di
 // apertura passano a FParametri; le stesse istruzioni, eseguite poi,
-// scrivono l'esito senza avviso perche' il valore coincide.
+// scrivono l'esito senza avviso perché il valore coincide.
 procedure TzFbEsecutoreScript.ApplicaImpostazioniIniziali(const Testo: string);
 var
   Istruzioni: TzFbIstruzioniScript;
@@ -979,7 +1061,7 @@ begin
       // comandi dell'esecutore che non toccano la connessione: si guarda oltre
       Continue
     else
-      // SET GENERATOR, SET STATISTICS...: SQL vero, la testa e' finita
+      // SET GENERATOR, SET STATISTICS...: SQL vero, la testa è finita
       Break;
   end;
 end;
@@ -1013,10 +1095,10 @@ begin
   end
   else if Parole[1] = 'NAMES' then
   begin
-    // gia' applicato prima dell'apertura (ApplicaImpostazioniIniziali), o
+    // già applicato prima dell'apertura (ApplicaImpostazioniIniziali), o
     // uguale a quello della connessione: niente da ignorare
     if ConnessioneAperta and not SameText(Parole[2], FParametri.Charset) then
-      Avviso(Istruzione, 'SET NAMES ignorato: la connessione e'' gia'' aperta')
+      Avviso(Istruzione, 'SET NAMES ignorato: la connessione è già aperta')
     else
     begin
       FParametri.Charset := Parole[2];
@@ -1028,7 +1110,7 @@ begin
     if not TryStrToInt(Parole[3], Dialetto) or not(Dialetto in [1, 3]) then
       Avviso(Istruzione, 'dialetto non valido: ' + Parole[3])
     else if ConnessioneAperta and (Dialetto <> FParametri.SqlDialect) then
-      Avviso(Istruzione, 'SET SQL DIALECT ignorato: la connessione e'' gia'' aperta')
+      Avviso(Istruzione, 'SET SQL DIALECT ignorato: la connessione è già aperta')
     else
     begin
       FParametri.SqlDialect := Dialetto;
@@ -1040,7 +1122,7 @@ begin
     Corrispondenza := TRegEx.Match(Istruzione.Testo, '^SET\s+CLIENTLIB\s+[''"]([^''"]*)[''"]', [roIgnoreCase]);
 
     if ConnessioneAperta and not(Corrispondenza.Success and SameText(Corrispondenza.Groups[1].Value, FParametri.FbClient)) then
-      Avviso(Istruzione, 'SET CLIENTLIB ignorato: la connessione e'' gia'' aperta')
+      Avviso(Istruzione, 'SET CLIENTLIB ignorato: la connessione è già aperta')
     else if Corrispondenza.Success then
     begin
       FParametri.FbClient := Corrispondenza.Groups[1].Value;
@@ -1072,11 +1154,11 @@ var
 begin
   Mantieni := InElenco('RETAIN', Parole);
 
-  // capita di solito dopo un DDL con AUTODDL, che ha gia' confermato
+  // capita di solito dopo un DDL con AUTODDL, che ha già confermato
   if not Assigned(FTransazione) or not FTransazione.Active then
   begin
     if Parole[0] = 'COMMIT' then
-      Esito(Istruzione, 'niente da confermare: gia'' confermato')
+      Esito(Istruzione, 'niente da confermare: già confermato')
     else
       Esito(Istruzione, 'niente da annullare: nessuna modifica in sospeso');
     Exit;
@@ -1173,7 +1255,7 @@ end;
 // LF (TFDPhysPreprocessor, piTransformEOLs, nessuna opzione lo spegne) e il
 // sorgente di procedure, trigger e package arrivava al database con i soli LF,
 // mentre IBExpert li memorizza CRLF e li segnalava come diversi. Usa la
-// connessione e la transazione che FireDAC ha gia' aperto, quindi Conferma e
+// connessione e la transazione che FireDAC ha già aperto, quindi Conferma e
 // Annulla valgono come prima. Non apre cursori: serve alle istruzioni che non
 // restituiscono righe.
 procedure TzFbEsecutoreScript.EseguiConservandoACapo(const Testo: string);
@@ -1190,6 +1272,46 @@ begin
   finally
     Istruzione.Free;
   end;
+end;
+
+// Vero se l'istruzione appena preparata in FQuery apre un cursore. E' la
+// stessa regola di FireDAC (TFDPhysIBCommandBase.InternalOpen): contano le
+// colonne di uscita descritte dal server, non il tipo di comando, perche'
+// EXECUTE PROCEDURE, EXECUTE BLOCK e INSERT ... RETURNING ne hanno o no
+// secondo i casi. Certo = False quando la risposta non si puo' leggere (un
+// driver diverso da Firebird, un'istruzione che FireDAC non prepara): chi
+// chiama ripiega su OpenOrExecute.
+function TzFbEsecutoreScript.RestituisceRighe(out Certo: Boolean): Boolean;
+var
+  Comando: TObject;
+  Istruzione: TIBStatement;
+begin
+  Result := False;
+  Certo := False;
+
+  // SET GENERATOR, SET STATISTICS e simili: FireDAC li esegue senza
+  // prepararli, e non restituiscono righe
+  if FQuery.Command.CommandKind in [skCreate, skAlter, skDrop, skStartTransaction, skCommit, skRollback, skSet, skSetSchema] then
+  begin
+    Certo := True;
+    Exit;
+  end;
+
+  if FQuery.Command.CommandIntf = nil then
+    Exit;
+
+  Comando := TObject(FQuery.Command.CommandIntf);
+
+  if not (Comando is TFDPhysIBCommandBase) then
+    Exit;
+
+  Istruzione := TFDPhysIBCommandBase(Comando).IBStatement;
+
+  if Istruzione = nil then
+    Exit;
+
+  Certo := True;
+  Result := Istruzione.OutVars.VarCount > 0;
 end;
 
 procedure TzFbEsecutoreScript.EseguiSulServer(const Istruzione: TzFbIstruzioneScript; const Parole: TArray<string>);
@@ -1234,7 +1356,7 @@ begin
       FQuery.ResourceOptions.ParamCreate := EseguiProcedura;
       FQuery.SQL.Text := Istruzione.Testo;
 
-      // una riga in piu' del limite: serve a sapere se ce n'erano altre
+      // una riga in più del limite: serve a sapere se ce n'erano altre
       if FImpostazioni.RigheMassime > 0 then
         FQuery.FetchOptions.RecsMax := FImpostazioni.RigheMassime + 1
       else
@@ -1244,8 +1366,29 @@ begin
       ConRisultato := False;
       SulServer(
         procedure
+        var
+          Certo: Boolean;
         begin
-          ConRisultato := FQuery.OpenOrExecute;
+          // Si decide prima se l'istruzione restituisce righe, invece di
+          // lasciarlo a OpenOrExecute, che per ogni istruzione senza righe
+          // solleva e inghiotte un'eccezione (vedi in testa)
+          FQuery.Prepare;
+
+          if not RestituisceRighe(Certo) then
+          begin
+            if Certo then
+            begin
+              FQuery.ExecSQL;
+              ConRisultato := False;
+            end
+            else
+              ConRisultato := FQuery.OpenOrExecute;
+          end
+          else
+          begin
+            FQuery.Open;
+            ConRisultato := True;
+          end;
         end);
     end;
 
@@ -1297,25 +1440,25 @@ begin
       try
         FQuery.Close;
       except
-        // il cursore di un'istruzione fallita puo' non chiudersi: conta
+        // il cursore di un'istruzione fallita può non chiudersi: conta
         // l'errore originale
       end;
 
       Testo := TestoErroreScript(E);
 
-      // l'errore e' l'annullamento chiesto con Interrompi, non un difetto
+      // l'errore è l'annullamento chiesto con Interrompi, non un difetto
       // dell'istruzione
       if FInterrompi then
         Testo := 'interrotta dall''utente: ' + Testo;
 
       // verificato su Firebird 5: una tabella creata e non confermata non
-      // si puo' usare nella stessa transazione ("Table unknown")
+      // si può usare nella stessa transazione ("Table unknown")
       if FImpostazioni.Prova and FDdlInProva then
         Testo := Testo + sLineBreak + 'NOTA: in prova il DDL non si conferma e Firebird non rende utilizzabili gli oggetti appena ' +
           'creati; per collaudare uno script che crea e poi usa oggetti serve una copia del database (rehearse_script di zMCP_Firebird)';
 
       Errore(Istruzione, Testo);
-      FermaSeNonContinua('transazione annullata: resta nel database solo quello gia'' confermato (COMMIT, autoddl)');
+      FermaSeNonContinua('transazione annullata: resta nel database solo quello già confermato (COMMIT, autoddl)');
     end;
   end;
 end;

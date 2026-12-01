@@ -46,6 +46,8 @@ uses
   Test.zz.SplashWait in 'Test.zz.SplashWait.pas',
   // ordinamento del databinding dei modelli Excel letto anche per nome (Mantis #280)
   Test.zOffice.Excel.Binding in 'Test.zOffice.Excel.Binding.pas',
+  // un dataset dichiarato dal modello e non registrato non si sostituisce in silenzio (Mantis #246)
+  Test.zOffice.Reports.Dataset in 'Test.zOffice.Reports.Dataset.pas',
   // catena "At procedure" dei messaggi di Firebird (Mantis #259, voce R-136)
   Test.zExceptions.Fib in 'Test.zExceptions.Fib.pas',
   // memoria dell'esito con scadenza di FirmaElettronicaAmmessa (Mantis #254, voce R-132)
@@ -88,10 +90,28 @@ uses
   Test.zDiagnostica.Log in 'Test.zDiagnostica.Log.pas',
   // scadenza della busta di firma legata all'inizio dell'incarico (Mantis #341)
   Test.zDocumentale.Firma.Scadenza in 'Test.zDocumentale.Firma.Scadenza.pas',
+  // PEC del protocollo: InviaPec e VerificaInvio della classe base e record di esito (ZDOC-MOT-014)
+  Test.zDocumentale.Protocollo.Pec in 'Test.zDocumentale.Protocollo.Pec.pas',
   // nomi doppi nel dizionario LZ: indice per nome, ValidateName, Patcher, verificatore
   Test.zCollection.NomiDoppi in 'Test.zCollection.NomiDoppi.pas',
   // timbro di protocollo sul PDF (ZOFF-TIM), lettura rigorosa e scrittore incrementale di Pdf.Oggetti
-  Test.Pdf.Timbro in 'Test.Pdf.Timbro.pas';
+  Test.Pdf.Timbro in 'Test.Pdf.Timbro.pas',
+  Test.Pdf.TimbroPagine in 'Test.Pdf.TimbroPagine.pas',
+  // controllo di livello 1 dei PDF prodotti (ZOFF-CTL): apertura, pagine, impronta, testo, firma
+  Test.Pdf.Controllo in 'Test.Pdf.Controllo.pas',
+  // scelta della modalità TLS dell'invio SMTP (STARTTLS sulla 587)
+  Test.zNet.Tls.Smtp in 'Test.zNet.Tls.Smtp.pas',
+  // riconoscimento delle ricevute PEC (accettazione, consegna, mancata consegna) sulle .eml, senza IMAP
+  Test.zDocumentale.Messaggi.Ricevute in 'Test.zDocumentale.Messaggi.Ricevute.pas',
+  // modalità non interattiva di zMsg (console WTServizio): niente finestre modali
+  Test.zMsg.NonInterattivo in 'Test.zMsg.NonInterattivo.pas',
+  // modello dei permessi e istruzioni GRANT e REVOKE del compare di zFbExpert (fase 1)
+  Test.zMetadata.Privileges in 'Test.zMetadata.Privileges.pas',
+  // posizioni delle colonne nel compare di zFbExpert (fase 3)
+  Test.zMetadata.Comparer.Positions in 'Test.zMetadata.Comparer.Positions.pas',
+  // eccezioni nel compare di zFbExpert (fase 4)
+  Test.zMetadata.Comparer.Exceptions in 'Test.zMetadata.Comparer.Exceptions.pas',
+  Test.zMetadata.Comparer.Dependencies in 'Test.zMetadata.Comparer.Dependencies.pas';
 
 var
   Runner: ITestRunner;

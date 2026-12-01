@@ -62,6 +62,11 @@ type
     procedure TutteSaltate_StringaVuota;
     [Test]
     procedure PiuColonne_UnaPerRigaSeparateDaVirgola;
+    // ZDBVIEW-TOT-004 (ex DIV-TOT-1, corretta il 2026-11-18, voce R-210)
+    [Test]
+    procedure ConGroupBy_SommaSullaColonnaDelRisultato;
+    [Test]
+    procedure SelectSemplice_NonUsaLaTabellaDerivata;
   end;
 
   [TestFixture]
@@ -75,9 +80,6 @@ type
     [TearDown]
     procedure TearDown;
 
-    // DIV-TOT-1
-    [Test]
-    procedure DIV_TOT_1_ConGroupBy_OrigineFuoriDallaSottoquery;
     // DIV-TOT-2
     [Test]
     procedure DIV_TOT_2_NonSelect_SqlSenzaFrom;
@@ -208,6 +210,26 @@ begin
   Assert.IsTrue(Contiene(Sql, 'SUM(PAGAMENTI.A) A,' + #13 + 'MAX(PAGAMENTI.B) B'), Sql);
 end;
 
+procedure TTestTotaliDiPiede.ConGroupBy_SommaSullaColonnaDelRisultato;
+var
+  Sql: string;
+begin
+  Colonna('IMPORTO', skSum);
+  Sql := Costruisci('SELECT PAGAMENTI.IMPORTO FROM PAGAMENTI GROUP BY PAGAMENTI.IMPORTO');
+
+  // la query di conteggio diventa SELECT COUNT(*) FROM (...) AS CONTEGGIO_RIGHE: la colonna
+  // d'origine non esiste piu' fuori dalla sottoquery, si somma quella del risultato
+  Assert.IsTrue(Contiene(Sql, 'CONTEGGIO_RIGHE'), Sql);
+  Assert.IsTrue(Contiene(Sql, 'SUM(CONTEGGIO_RIGHE.IMPORTO) IMPORTO'), Sql);
+  Assert.IsFalse(Contiene(Sql, 'SUM(PAGAMENTI.IMPORTO)'), Sql);
+end;
+
+procedure TTestTotaliDiPiede.SelectSemplice_NonUsaLaTabellaDerivata;
+begin
+  Colonna('IMPORTO', skSum);
+  Assert.IsFalse(Contiene(Costruisci('SELECT PAGAMENTI.IMPORTO FROM PAGAMENTI'), 'CONTEGGIO_RIGHE'));
+end;
+
 { TTestTotaliDiPiedeDivergenze }
 
 procedure TTestTotaliDiPiedeDivergenze.Setup;
@@ -227,20 +249,6 @@ begin
     begin
       Result := 'PAGAMENTI.' + Nome;
     end);
-end;
-
-procedure TTestTotaliDiPiedeDivergenze.DIV_TOT_1_ConGroupBy_OrigineFuoriDallaSottoquery;
-var
-  Sql: string;
-begin
-  FProprieta.Columns.Get('IMPORTO').FooterKind := skSum;
-  Sql := Costruisci('SELECT PAGAMENTI.IMPORTO FROM PAGAMENTI GROUP BY PAGAMENTI.IMPORTO');
-
-  // la query di conteggio diventa SELECT COUNT(*) FROM (...) AS CONTEGGIO_RIGHE
-  // e il totale resta su PAGAMENTI.IMPORTO, colonna che fuori dalla sottoquery
-  // non esiste: Firebird rifiuta la query e il piede resta vuoto
-  Assert.IsTrue(Contiene(Sql, 'CONTEGGIO_RIGHE'), Sql);
-  Assert.IsTrue(Pos('SUM(PAGAMENTI.IMPORTO)', Sql) < Pos('FROM (', Sql), Sql);
 end;
 
 procedure TTestTotaliDiPiedeDivergenze.DIV_TOT_2_NonSelect_SqlSenzaFrom;

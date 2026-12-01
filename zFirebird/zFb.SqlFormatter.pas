@@ -51,8 +51,8 @@ var
 
 {$IFNDEF ZFB_SQLFORMATTER_SENZA_SYNEDIT}
 // formatta la selezione dell'editor (estesa a righe intere), o tutto il testo
-// se non c'e' selezione; la sostituzione si annulla con un solo Ctrl+Z; il
-// cursore resta sullo stesso simbolo; non fa niente se l'editor e' in sola lettura
+// se non c'è selezione; la sostituzione si annulla con un solo Ctrl+Z; il
+// cursore resta sullo stesso simbolo; non fa niente se l'editor è in sola lettura
 procedure FormatSqlEditor(Editor: TCustomSynEdit);
 {$ENDIF}
 
@@ -73,7 +73,7 @@ const
   ACapoWindows = #13#10;
 
   // Parole chiave riservate e non riservate di Firebird 5 (Language Reference,
-  // appendice C), con i nomi delle funzioni interne, piu' NEW, OLD e TERM
+  // appendice C), con i nomi delle funzioni interne, più NEW, OLD e TERM
   TestoParoleChiave =
     'ABS ABSOLUTE ACCENT ACOS ACOSH ACTION ACTIVE ADD ADMIN AFTER ALL ALTER ALWAYS AND ANY AS ASC ' +
     'ASCENDING ASCII_CHAR ASCII_VAL ASIN ASINH AT ATAN ATAN2 ATANH AUTO AUTONOMOUS AVG BACKUP ' +
@@ -130,7 +130,7 @@ const
     'RECURSIVE TRIGGER DECLARE WINDOW INSERT UPDATE DELETE IDENTITY SUSPEND EXIT LEAVE CONTINUE NULL ' +
     'END BEGIN OPTION';
 
-  // Parole chiave che valgono come un valore: un segno - o + dopo di loro e'
+  // Parole chiave che valgono come un valore: un segno - o + dopo di loro è
   // un operatore binario, non un segno del numero che segue
   TestoParoleValore =
     'NULL TRUE FALSE UNKNOWN CURRENT_DATE CURRENT_TIME CURRENT_TIMESTAMP CURRENT_USER CURRENT_ROLE ' +
@@ -414,7 +414,7 @@ var
 
   function ProvaSetTerm: Boolean;
   begin
-    // SET gia' letto: Posizione dopo la parola
+    // SET già letto: Posizione dopo la parola
     Result := False;
     Prova := Posizione;
     while (Prova <= Lunghezza) and ((Testo[Prova] = ' ') or (Testo[Prova] = #9)) do
@@ -519,7 +519,7 @@ begin
     end
     else if CharInSet(Carattere, ['q', 'Q']) and (Successivo = '''') and (Posizione + 2 <= Lunghezza) then
     begin
-      // stringa Q'{...}': il delimitatore e' il carattere dopo l'apice
+      // stringa Q'{...}': il delimitatore è il carattere dopo l'apice
       Simbolo.Tipo := tsStringa;
       case Testo[Posizione + 2] of
         '{': Chiusura := '}';
@@ -770,7 +770,7 @@ begin
   FRigaVuotaRichiesta := False;
   FScritto := True;
 
-  // il testo puo' contenere a capo (commenti di blocco, stringhe, testo
+  // il testo può contenere a capo (commenti di blocco, stringhe, testo
   // lasciato com'era): si scrivono tutti come CRLF
   Inizio := 1;
   Indice := 1;
@@ -1097,7 +1097,7 @@ begin
   end;
   if not NellElenco(Parola, Fermate) then
     Exit;
-  // DEFAULT e' una clausola solo in DEFAULT VALUES; SET non lo e' in CHARACTER SET
+  // DEFAULT è una clausola solo in DEFAULT VALUES; SET non lo è in CHARACTER SET
   if (Parola = 'DEFAULT') and not EParola(Successivo(Indice), 'VALUES') then
     Exit;
   if Parola = 'SET' then
@@ -1438,7 +1438,7 @@ var
   Altro: Integer;
 begin
   // primo operatore di confronto al livello esterno; per BETWEEN, LIKE, IS...
-  // il punto di a capo e' davanti alla parola (o al NOT che la precede)
+  // il punto di a capo è davanti alla parola (o al NOT che la precede)
   Result := -1;
   Profondita := 0;
   ProfonditaCase := 0;
@@ -1481,7 +1481,7 @@ var
   Confronto: Integer;
 begin
   Confronto := TrovaConfronto(FPosizione, Fine);
-  // X = CASE ...: il CASE si impagina da se', senza andare a capo dopo l'uguale
+  // X = CASE ...: il CASE si impagina da sé, senza andare a capo dopo l'uguale
   if (Confronto >= 0) and (FSimboli[Confronto].Tipo = tsOperatore) and EParola(Successivo(Confronto), 'CASE') then
     Confronto := -1;
   if Confronto < 0 then
@@ -1739,7 +1739,7 @@ var
   LimiteSalvato: Integer;
   FineElemento: Integer;
 begin
-  // parametri, colonne di una vista o di una tabella: uno per riga se piu' di uno
+  // parametri, colonne di una vista o di una tabella: uno per riga se più di uno
   Chiusura := TrovaChiusura(Apertura);
   if Chiusura < 0 then
   begin
@@ -2433,7 +2433,7 @@ begin
   end
   else
   begin
-    // il gruppo e' quello del chiamante (IF ... THEN, WHILE ... DO), cosi'
+    // il gruppo è quello del chiamante (IF ... THEN, WHILE ... DO), così
     // l'istruzione va a capo anche quando la condizione non sta sulla riga
     if ApriGruppo then
       Apri(tnGruppo);

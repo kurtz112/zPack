@@ -12,7 +12,7 @@ unit zFb.Services;
 // database (fase 6 dell'architettura riusabile).
 //
 // Viene da zFbExpert.Services (a sua volta estratto da GestyTools.Connection),
-// con due cose in piu' prese da GestyTools:
+// con due cose in più prese da GestyTools:
 //   - il criterio di protezione del ripristino lo passa il chiamante
 //     (RestoreGuard): GestyTools rifiuta il database di produzione della sua
 //     configurazione, zFbExpert chiede conferma sopra un database registrato.
@@ -27,7 +27,7 @@ unit zFb.Services;
 // I componenti di servizio vanno agganciati al collegamento di driver della
 // connessione su cui operano (TzFbConnection.DriverLink): con un altro
 // lavorerebbero con una libreria client diversa da quella con cui il
-// database e' collegato.
+// database è collegato.
 //
 // Le letture di MON$DATABASE sono dati di esecuzione, non metadati: stanno
 // qui e non nel package META (analisi, sezione 2.2).
@@ -144,7 +144,7 @@ type
     constructor CreateFor(aOwner: TComponent; aConnection: TzFbConnection);
     destructor Destroy; override;
 
-    // gbak -b: BackupFileName e' il percorso visto dal server.
+    // gbak -b: BackupFileName è il percorso visto dal server.
     procedure Backup(const BackupFileName: string); overload;
     procedure Backup(const BackupFileName: string; const Settings: TzFbBackupSettings); overload;
 
@@ -154,7 +154,7 @@ type
     procedure Restore(const BackupFileName, DatabaseName: string); overload;
     procedure Restore(const BackupFileName, DatabaseName: string; const Settings: TzFbRestoreSettings); overload;
 
-    // True se DatabaseName e' nato da un Restore di questo oggetto.
+    // True se DatabaseName è nato da un Restore di questo oggetto.
     function WasRestoredHere(const DatabaseName: string): Boolean;
 
     // gfix -v -full / -mend / -sweep; gstat
@@ -186,7 +186,7 @@ type
     class function ResolvedDatabaseName(Connection: TzFbConnection): string; static;
 
     // Crea il database della registrazione (OpenMode=Create) e chiude il
-    // collegamento. Charset vuoto = quello della registrazione; e' anche il
+    // collegamento. Charset vuoto = quello della registrazione; è anche il
     // set di caratteri predefinito del database.
     class procedure CreateDatabase(DriverLink: TFDPhysFBDriverLink; Registration: TzFbDatabaseRegistration; const PageSize: Integer = 16384; const Charset: string = ''); static;
 
@@ -464,7 +464,7 @@ begin
     FreeAndNil(Service);
   end;
 
-  // da qui il percorso e' un database nato da un ripristino di questo
+  // da qui il percorso è un database nato da un ripristino di questo
   // oggetto; l'elenco muore con lui
   FRestored.Add(NormalizedPath(DatabaseName));
 end;
@@ -655,7 +655,7 @@ begin
     else
     begin
       Service.SetWriteMode(wmAsync);
-      Log('Scrittura sincrona (forced writes) spenta: piu'' veloce, ma un''interruzione di corrente puo'' danneggiare il database.');
+      Log('Scrittura sincrona (forced writes) spenta: più veloce, ma un''interruzione di corrente può danneggiare il database.');
     end;
   finally
     FreeAndNil(Service);
@@ -697,7 +697,7 @@ var
   // Un componente nuovo per ogni richiesta: provato sul banco il
   // 2026-11-14, sullo stesso TFDIBInfo la versione si legge e le richieste
   // successive tornano "user name and password are not defined".
-  // Le richieste restano separate: un server puo' rifiutarne una
+  // Le richieste restano separate: un server può rifiutarne una
   // (permessi, versione) e rispondere alle altre.
   procedure Chiedi(const Cosa: string; Richiesta: TProc<TFDIBInfo>);
   var
@@ -848,7 +848,7 @@ begin
   Connessione.Params.Clear;
 
   // come TzFbConnection.ApplyConnectionParams: ActualDriverID e non
-  // DriverID, perche' il collegamento di fabbrica ha DriverID vuoto
+  // DriverID, perché il collegamento di fabbrica ha DriverID vuoto
   Connessione.Params.Add('DriverID=' + DriverLink.ActualDriverID);
   Connessione.Params.Add('Database=' + Registration.DatabaseName);
   Connessione.Params.Add('User_Name=' + Registration.UserName);
@@ -899,10 +899,10 @@ begin
   try
     ApplicaParametri(Connessione, DriverLink, Registration, SetDiCaratteri);
 
-    // OpenMode=Create e non OpenOrCreate: un file che esiste gia' non si
+    // OpenMode=Create e non OpenOrCreate: un file che esiste già non si
     // apre al posto di quello nuovo, si segnala. Con Firebird 2.5 o
     // successivo FireDAC chiama isc_create_database e passa CharacterSet
-    // anche come isc_dpb_set_db_charset, cioe' set predefinito del database;
+    // anche come isc_dpb_set_db_charset, cioè set predefinito del database;
     // PageSize va scritto esplicito, altrimenti vale quello del server
     Connessione.Params.Add('OpenMode=Create');
     Connessione.Params.Add('PageSize=' + PageSize.ToString);
@@ -932,8 +932,8 @@ begin
     // rifiuta se ci sono altri collegamenti
     Connessione.ExecSQL('DROP DATABASE');
 
-    // dopo DROP DATABASE il collegamento non esiste piu': chiudere la
-    // connessione puo' segnalare un errore che non conta
+    // dopo DROP DATABASE il collegamento non esiste più: chiudere la
+    // connessione può segnalare un errore che non conta
     try
       Connessione.Connected := False;
     except

@@ -172,6 +172,14 @@ var
   MonitorSchermataDiAvvio: TMonitor;
   MonitorAccesso: TMonitor;
 begin
+  // Modalita' non interattiva: niente finestra di accesso (non si chiuderebbe
+  // mai); chi chiama tratta il falso come accesso non riuscito
+  if zMsg.NonInterattivo then
+  begin
+    result := false;
+    Exit;
+  end;
+
   MonitorAccesso := nil;
   SchermataDiAvvio := NascondiSchermataDiAvvio(MonitorSchermataDiAvvio);
   try

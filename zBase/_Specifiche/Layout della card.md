@@ -1,17 +1,17 @@
 ---
 area: Layout della card
 progetto: zBase
-aggiornato: 2026-11-01
-rilascio: OUT/20261101-specifiche-vive-zdbcard/003
+aggiornato: 2026-11-19
+rilascio: OUT/20261119-card-chiavi-e-righe-a-bordo-uniforme/002
 ---
 
 # Layout della card
 
 Questa specifica descrive come `TzDbCard` dispone i campi in righe dentro il `TdxLayoutControl`: le metriche di riga, i nomi degli elementi generati, la larghezza suggerita del dialogo e le regole di costruzione (`Build`). Il codice è in `zBase\zDbCard.Layout.pas` (`TzRowModel`, `TzCardLayoutNames`, `TzDialogWidthModel`, `TzLayoutMetrics`, `TzCardLayoutBuilder`); la card lo chiama da `zDbCard.pas` (`NewRowModel`, `BuildLayoutItems`, `CalcSuggestedDialogWidth`, `SyncLayoutFromEditor`). Lo usano WT e Gesty tramite `TzDbCard` (la libreria è la stessa) e ogni form documentale, perché le card nascono dai metadati LZ. Le copie `zDbCard - Layout.pas`, `zDbCard - Mio Codice.pas` e la cartella `zDbCard - Mio\` non compaiono nel pacchetto `zBase_Common_104.dpk` e non si specificano. Descrive il comportamento atteso, non il codice.
 
-**Come funziona.** Un campo occupa una «dimensione» in caratteri (`Size`), che il modello converte in pixel con la larghezza di un carattere (7 px di riserva, oppure misurata sul font reale). La riga radice ha una capacità in pixel (`RowMaxPx`) e in caratteri (`RowMaxSize`). `Build` lavora in due passate: prima crea i gruppi (`ctGroupBox`, `ctCheckGroupBox`), poi i campi, che fluiscono in righe orizzontali e vanno a capo quando la riga è piena. Con `SnapToGrid` le larghezze si agganciano a `ColCount` colonne esatte con i gutter veri; senza griglia vale il calcolo a caratteri. Alla fine si riapplica la struttura salvata dall'utente (`Props.Layout.SaveToLayout`).
+**Come funziona.** Un campo occupa una «dimensione» in caratteri (`Size`), che il modello converte in pixel con la larghezza di un carattere (7 px di riserva, oppure misurata sul font reale). La riga radice ha una capacità in pixel (`RowMaxPx`) e in caratteri (`RowMaxSize`). `Build` lavora in due passate: prima crea i gruppi (`ctGroupBox`, `ctCheckGroupBox`), poi i campi, che fluiscono in righe orizzontali e vanno a capo quando la riga è piena. Con `SnapToGrid` le larghezze si agganciano a `ColCount` colonne esatte con i gutter veri; senza griglia vale il calcolo a caratteri. Con la griglia e `JustifyRows` una riga quasi piena si allarga fino al bordo destro (ZDBCARD-LAY-012). Alla fine si riapplica la struttura salvata dall'utente (`Props.Layout.SaveToLayout`).
 
-**Test che coprono quest'area.** `Test.zDbCard.Layout` (metriche di `TzRowModel`, nomi di `TzCardLayoutNames`, `GridColumnEdge`, `SuggestedWidth`, fotografia di DIV-LAY-1) e `Test.zDbCard.Estrazioni` (`TzDialogWidthModel`). Il `Build` vero richiede un `TdxLayoutControl` con finestra e non ha test automatici: si prova sul banco.
+**Test che coprono quest'area.** `Test.zDbCard.Layout` (metriche di `TzRowModel`, nomi di `TzCardLayoutNames`, `GridColumnEdge`, `SuggestedWidth`, `JustifySpans`, fotografia di DIV-LAY-1) e `Test.zDbCard.Estrazioni` (`TzDialogWidthModel`). Il `Build` vero richiede un `TdxLayoutControl` con finestra e non ha test automatici: si prova sul banco.
 
 ## ZDBCARD-LAY-001 Metriche della riga
 `TzRowModel.Create(DlgWidth, Font)` calcola la capacità della riga: `RowMaxPx = Max(0, DlgWidth - 20 - 20)` (margine `H_MARGIN` e scrollbar `VSCROLLBAR_WIDTH`) e `RowMaxSize = Max(20, RowMaxPx div CharWidth)`. Con `DlgWidth <= 0` la larghezza non è nota: `RowMaxSize = 130` (`FALLBACK_ROW_SIZE`) e `RowMaxPx = 130 * CharWidth`. `CreateFromAreaWidth` prende invece un'area già al netto dei margini (nessuna sottrazione). Senza font `CharWidth = 7` e `LineHeight = 18`; con un font la larghezza è la media su venti caratteri campione (minimo 4) e l'altezza è quella del testo più 1 (minimo 12), così le unità seguono corpo e DPI del frame.
@@ -125,6 +125,48 @@ Quando il controllo è disponibile `TzLayoutMetrics` sostituisce le costanti con
 - **Dato** un `TdxLayoutControl` senza handle
 - **Quando** si chiede `RootCapacityWidth`
 - **Allora** il risultato è 0 e la card usa la stima
+
+## ZDBCARD-LAY-012 Righe a bordo uniforme
+Con la griglia attiva e `JustifyRows` vero (proprietà di `TzDbCardProps`, predefinita vera) una riga che si chiude più corta della griglia si allarga fino al bordo destro, così il bordo coincide con quello delle righe piene. Vale per le righe radice e per le righe interne ai gruppi, e solo se tutte queste condizioni sono vere: la riga contiene soltanto campi agganciati a colonne (nessun booleano e nessun memo che lascia posto ai flag, perché avanzano a pixel); è occupata per almeno due terzi di `GridCols` (soglia compresa); almeno un campo non ha `ColSpan` fisso. Le colonne mancanti vanno ai soli campi senza `ColSpan` fisso, in proporzione alle colonne che hanno già (`TzLayoutMetrics.JustifySpans`): la quota si arrotonda per difetto e il resto si assegna una colonna per volta al campo che ne ha ricevute meno in proporzione, a parità al più largo, poi al primo. Un campo con `ColSpan` fisso non cambia mai larghezza; una riga corta, una riga di soli campi fissi e una riga di gruppi restano come sono. Le larghezze si ricalcolano dai bordi di colonna (`GridColumnEdge`), quindi i bordi interni restano allineati alle altre righe, e le colonne risultanti sono quelle che la card riporta come costruite (`BuiltColSpan`: valore iniziale di «Colonne» nel popup, «Fissa colonne»). Con `JustifyRows` falso o senza griglia il comportamento è quello di ZDBCARD-LAY-008: la riga si chiude con il riempitivo.
+
+### Scenario: riga quasi piena
+- **Dato** una griglia di 12 colonne e una riga con tre campi di 4, 4 e 2 colonne, nessuno con `ColSpan` fisso
+- **Quando** la riga si chiude
+- **Allora** i campi occupano 5, 5 e 2 colonne e la riga arriva al bordo destro
+
+### Scenario: campo con colonne fisse
+- **Dato** una griglia di 12 colonne e una riga con un campo di 2 colonne fisse e uno di 7 calcolate
+- **Quando** la riga si chiude
+- **Allora** il primo resta di 2 colonne e il secondo ne occupa 10
+
+### Scenario: riga corta
+- **Dato** una griglia di 12 colonne e una riga con due campi di 4 e 3 colonne
+- **Quando** la riga si chiude
+- **Allora** i campi restano di 4 e 3 colonne e la riga si chiude con il riempitivo
+
+### Scenario: proprietà spenta
+- **Dato** la stessa riga di 4, 4 e 2 colonne e `JustifyRows` falso
+- **Quando** la riga si chiude
+- **Allora** i campi restano di 4, 4 e 2 colonne
+
+## ZDBCARD-LAY-013 Comandi di impaginazione nei menu
+I comandi di impaginazione sono visibili solo all'amministratore e stanno in due menu: quello della card (tasto destro sullo sfondo o sulla barra) e quello del campo (tasto destro su un controllo). Dopo ogni comando la card ricostruisce il layout e poi salva le impostazioni. Il menu della card è ordinato per argomento: dati (modifica, inserisci, elimina, applica, annulla, aggiorna), descrizione, card (titolo, sola lettura, pulsanti ammessi), impaginazione, strumenti (personalizza, SQL, copia del nome), salvataggio. Il menu del campo, dopo i comandi di chi usa il programma (memo, immagine, appunti, ortografia): campo (didascalia, tipo, sola lettura e obbligatorio, «Testo in sola lettura», dimensione, righe, nascondi), posizione («NewLine», «Stessa riga», colonne, larghezza piena, distribuisci la riga), separatore, scelte (picklist e lookup), impaginazione della card, personalizzazione.
+Il blocco di impaginazione è lo stesso nei due menu: «Griglia a colonne» accende e spegne `SnapToGrid` ed è sempre visibile; «Griglia» (numero di colonne, fissa e libera), «Allarga le righe al bordo» (`JustifyRows`, ZDBCARD-LAY-012) e «Guide della griglia» compaiono solo con la griglia attiva. «NewLine» e «Stessa riga» sono interruttori sul campo cliccato (`rpForceNewLine` e `rpSameRow`; spenti riportano `rpAuto`) e la spunta dice la posizione corrente. «Testo in sola lettura» porta il campo cliccato a `ctEdit` con `ReadOnly` vero, e compare solo sui campi legati ai dati che non lo sono già.
+
+### Scenario: spegnere le righe a bordo uniforme
+- **Dato** una card con la griglia attiva e una riga di 4, 4 e 2 colonne su 12, allargata a 5, 5 e 2
+- **Quando** l'amministratore toglie la spunta ad «Allarga le righe al bordo»
+- **Allora** la riga torna a 4, 4 e 2 colonne, `JustifyRows` è falso nelle impostazioni salvate e alla riapertura la card resta così
+
+### Scenario: griglia spenta
+- **Dato** una card con la griglia attiva
+- **Quando** l'amministratore toglie la spunta a «Griglia a colonne»
+- **Allora** «Griglia», «Allarga le righe al bordo», «Guide della griglia» e i comandi sulle colonne del campo spariscono dai menu, e «Griglia a colonne» resta per riaccenderla
+
+### Scenario: utente non amministratore
+- **Dato** un utente che non è amministratore
+- **Quando** apre il menu della card o di un campo
+- **Allora** non vede nessun comando di impaginazione
 
 ## Divergenze note
 

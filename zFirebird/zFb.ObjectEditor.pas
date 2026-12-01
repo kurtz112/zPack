@@ -16,11 +16,11 @@ unit zFb.ObjectEditor;
 // solo oggetto (TzFbSession.ReloadObject), che avvisa tutte le finestre.
 //
 //   Pulito         copia uguale al database
-//   Modificato     copia diversa dall'originale, c'e' qualcosa da eseguire
+//   Modificato     copia diversa dall'originale, c'è qualcosa da eseguire
 //   InCompilazione istruzioni in esecuzione
 //   Errore         il server ha rifiutato: la modifica resta, ErrorText e
 //                  ErrorLine dicono dove
-//   Superato       l'oggetto e' cambiato nel database dopo l'apertura: Reload
+//   Superato       l'oggetto è cambiato nel database dopo l'apertura: Reload
 //                  riparte da quello nuovo, Compile(True) scrive lo stesso
 //
 // Non apre finestre e non mostra messaggi: chi lo ospita legge State e
@@ -78,17 +78,17 @@ type
     // Torna all'originale, scartando le modifiche.
     procedure Revert;
 
-    // Riparte dall'oggetto com'e' ora nel modello della sessione (dopo
+    // Riparte dall'oggetto com'è ora nel modello della sessione (dopo
     // Superato, o per scartare le modifiche e prendere quelle di altri).
     procedure Reload;
 
-    // True se nel database l'oggetto non e' piu' quello aperto: lo rilegge
+    // True se nel database l'oggetto non è più quello aperto: lo rilegge
     // da solo, senza toccare il modello della sessione.
     function CheckSuperseded: Boolean;
 
     // Esegue Ddl in una transazione. Con Force a False si ferma su Superato
-    // se l'oggetto e' cambiato nel database. Restituisce True se il database
-    // ora e' uguale alla copia.
+    // se l'oggetto è cambiato nel database. Restituisce True se il database
+    // ora è uguale alla copia.
     function Compile(Force: Boolean = False): Boolean;
 
     property Session: TzFbSession read FSession;
@@ -102,7 +102,7 @@ type
     property ErrorLine: Integer read FErrorLine;
 
     property OnStateChanged: TNotifyEvent read FOnStateChanged write FOnStateChanged;
-    // la copia e' stata ripresa dalla sessione (apertura, compilazione
+    // la copia è stata ripresa dalla sessione (apertura, compilazione
     // riuscita, Reload, Revert): chi ospita l'editor ridisegna le schede
     property OnReloaded: TNotifyEvent read FOnReloaded write FOnReloaded;
   end;
@@ -297,13 +297,13 @@ begin
   else if SameText(FObjectType, 'SEQUENCE') then
   begin
     // incremento e descrizione stanno in META.SEQUENCE_DETAILS (3.0.0):
-    // senza, la copia non saprebbe cosa c'e' nel database
+    // senza, la copia non saprebbe cosa c'è nel database
     if not FSession.EnsureSequenceDetails(FObjectName) then
       raise Exception.Create('per modificare un generatore serve il package META 3.0.0 o successivo');
   end
   else if SameText(FObjectType, 'EXCEPTION') or SameText(FObjectType, 'ROLE') then
   begin
-    // META 2.0 non ha META.EXCEPTIONS ne' META.ROLES: il modello non li
+    // META 2.0 non ha META.EXCEPTIONS né META.ROLES: il modello non li
     // contiene e non ci sarebbe niente da copiare
     if not FSession.ExceptionsAndRolesAvailable then
       raise Exception.Create('per modificare eccezioni e ruoli serve il package META 3.0.0 o successivo');
@@ -322,7 +322,7 @@ begin
   FDdl := TzmdAlter.ForItem(FOriginal, FModified);
 
   if Trim(FDdl) <> '' then
-    raise Exception.Create('Copia di ' + FObjectName + ' non fedele, l''editor non puo'' lavorarci:' + sLineBreak + FDdl);
+    raise Exception.Create('Copia di ' + FObjectName + ' non fedele, l''editor non può lavorarci:' + sLineBreak + FDdl);
 
   FState := oesPulito;
 
@@ -351,7 +351,7 @@ begin
     end;
   end;
 
-  // Superato resta tale finche' non si ricarica o si forza la compilazione
+  // Superato resta tale finché non si ricarica o si forza la compilazione
   if FState = oesSuperato then
   begin
     if Assigned(FOnStateChanged) then
@@ -486,7 +486,7 @@ begin
       Exit;
     end;
 
-    // il resto del modello non e' cambiato: si rilegge il solo oggetto, e
+    // il resto del modello non è cambiato: si rilegge il solo oggetto, e
     // la sessione avvisa le altre finestre
     FSession.ReloadObject(FObjectType, FObjectName);
   finally
@@ -507,7 +507,7 @@ begin
     Exit;
 
   // senza modifiche in corso si segue il database; con modifiche in corso
-  // si avvisa che l'originale non e' piu' quello
+  // si avvisa che l'originale non è più quello
   if FState = oesPulito then
   begin
     try

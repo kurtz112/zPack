@@ -266,7 +266,15 @@ procedure TMailMergeEngine.dxRichEditDocumentServerCalculateDocumentVariable(Sen
           DataSource.DataSet := Params.GetDataSet(E.VariableName);
 
         if DataSource.DataSet = nil then
+        begin
+          // Mantis #246 - 2026-11-18: un frammento che dichiara un dataset inesistente
+          // non si espande piu' in silenzio: si avvisa quale dataset manca
+          if HasFragment and not Fragment.DataSetName.IsEmpty then
+            ConfirmOk('Il frammento "' + E.VariableName + '" richiede il dataset "' + Fragment.DataSetName +
+              '" ma non e'' registrato per questa videata: il frammento non viene inserito nel documento.', mtWarning);
+
           exit;
+        end;
 
         siMain.LogVerbose('TdxRichEditDocumentServer');
 

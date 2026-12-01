@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-14
+// Ultima modifica: 2026-11-17
 // ---------------------------------------------------------------------------
 unit zFb.Security;
 
@@ -21,7 +21,7 @@ unit zFb.Security;
 //
 // I ruoli concessi a un utente sono metadati del database e si leggono con
 // META.OBJECT_PRIVILEGES (package META 3.0.0): per questo gli utenti
-// compaiono solo dove il package e' alla 3.0.0 (Available).
+// compaiono solo dove il package è alla 3.0.0 (Available).
 //
 // LA PASSWORD NON SI MOSTRA E NON SI REGISTRA: l'editor la tiene solo in
 // memoria fino alla compilazione, le istruzioni da mostrare (Ddl) hanno
@@ -33,7 +33,7 @@ unit zFb.Security;
 // Dal 2026-11-14 (fase 6e) anche i permessi: lettura di quelli concessi a
 // un destinatario e script di GRANT o REVOKE in blocco su tutti gli oggetti
 // (GranteePrivilegesSql, PrivilegesScript), presi da zFbExpert.Child.Grants
-// e passati al package META. La parte visiva e' TzFbSecurityFrame di
+// e passati al package META. La parte visiva è TzFbSecurityFrame di
 // zFb.SecurityFrame.
 
 interface
@@ -54,7 +54,7 @@ type
     Active: Boolean;
     // ruolo RDB$ADMIN nel database di sicurezza (gestione degli utenti)
     Admin: Boolean;
-    // gestore degli utenti (Srp, Legacy_UserManager): lo stesso nome puo'
+    // gestore degli utenti (Srp, Legacy_UserManager): lo stesso nome può
     // esistere una volta per gestore
     Plugin: string;
     Description: string;
@@ -77,7 +77,7 @@ type
     // amministrazione vede solo se stesso), in ordine di nome.
     class procedure ReadUsers(Session: TzFbSession; List: TzFbUserList); static;
 
-    // Utente con quel nome (e quel gestore, se indicato); nil se non c'e'.
+    // Utente con quel nome (e quel gestore, se indicato); nil se non c'è.
     class function ReadUser(Session: TzFbSession; const Name, Plugin: string): TzFbUser; static;
 
     // Ruoli concessi all'utente :NOME, per una griglia in sola lettura.
@@ -128,7 +128,7 @@ type
   public
     destructor Destroy; override;
 
-    // Name vuoto = utente nuovo. Solleva un'eccezione se l'utente non c'e'.
+    // Name vuoto = utente nuovo. Solleva un'eccezione se l'utente non c'è.
     procedure Open(Session: TzFbSession; const Name: string);
 
     // Da chiamare dopo ogni modifica della copia.
@@ -141,7 +141,7 @@ type
     procedure SetPassword(const Value: string);
     function HasPassword: Boolean;
 
-    // Istruzioni che Compile eseguira', con la password nascosta.
+    // Istruzioni che Compile eseguirà, con la password nascosta.
     function Ddl: string;
 
     // Esegue le istruzioni in una transazione. False = errore (ErrorText).
@@ -167,6 +167,7 @@ uses
   FireDAC.Stan.Option,
   FireDAC.Stan.Param,
   FireDAC.Comp.Client,
+  zFb.SqlNames,
   zFb.Script.Executor;
 
 const
@@ -188,7 +189,7 @@ const
   // RDB$USER_TYPE 8 = utente; GRANT_OPTION 2 = WITH ADMIN OPTION
   SqlUserRoles = 'SELECT' + sLineBreak + //
     '    OBJECT_NAME AS RUOLO,' + sLineBreak + //
-    '    CASE WHEN GRANT_OPTION = 2 THEN ''Si'' ELSE '''' END AS CON_ADMIN_OPTION,' + sLineBreak + //
+    '    CASE WHEN GRANT_OPTION = 2 THEN ''Sì'' ELSE '''' END AS CON_ADMIN_OPTION,' + sLineBreak + //
     '    GRANTOR AS CONCESSO_DA' + sLineBreak + //
     'FROM' + sLineBreak + //
     '    META.OBJECT_PRIVILEGES(NULL)' + sLineBreak + //
@@ -208,7 +209,7 @@ const
   // eccezioni, insiemi di caratteri e collazioni, M sui ruoli.
   // GRANT_OPTION 1 = WITH GRANT OPTION, 2 = WITH ADMIN OPTION (ruoli).
   // META.OBJECT_PRIVILEGES salta gli oggetti con il $ nel nome: i permessi
-  // di sola lettura che Firebird da' a PUBLIC sulle tabelle di sistema non
+  // di sola lettura che Firebird dà a PUBLIC sulle tabelle di sistema non
   // compaiono.
   SqlGranteePrivileges = 'SELECT' + sLineBreak + //
     '    USER_NAME AS DESTINATARIO,' + sLineBreak + //
@@ -216,7 +217,7 @@ const
     '    CASE OBJECT_TYPE' + sLineBreak + //
     '        WHEN 0 THEN ''Tabella o vista'' WHEN 5 THEN ''Procedura'' WHEN 7 THEN ''Eccezione''' + sLineBreak + //
     '        WHEN 9 THEN ''Dominio'' WHEN 11 THEN ''Insieme di caratteri'' WHEN 13 THEN ''Ruolo''' + sLineBreak + //
-    '        WHEN 14 THEN ''Generatore'' WHEN 15 THEN ''Funzione'' WHEN 17 THEN ''Collazione''' + sLineBreak + //
+    '        WHEN 14 THEN ''Generatore'' WHEN 15 THEN ''Funzione'' WHEN 17 THEN ''Collation''' + sLineBreak + //
     '        WHEN 18 THEN ''Package''' + sLineBreak + //
     '        ELSE ''Tipo '' || OBJECT_TYPE' + sLineBreak + //
     '    END AS TIPO_OGGETTO,' + sLineBreak + //
@@ -239,7 +240,7 @@ const
     '    PRIVILEGE';
 
   // Elenchi per lo script dei permessi: una colonna NOME. Le routine dentro
-  // un package non si concedono una per una: il permesso si da' sul package.
+  // un package non si concedono una per una: il permesso si dà sul package.
   SqlListTablesAndViews = 'SELECT TABLE_NAME AS NOME FROM META.TABLES' + sLineBreak + //
     'UNION' + sLineBreak + //
     'SELECT VIEW_NAME AS NOME FROM META.VIEWS(FALSE)' + sLineBreak + //
@@ -335,7 +336,7 @@ begin
       User.FirstName := Query.FieldByName('SEC$FIRST_NAME').AsString;
       User.MiddleName := Query.FieldByName('SEC$MIDDLE_NAME').AsString;
       User.LastName := Query.FieldByName('SEC$LAST_NAME').AsString;
-      // Legacy_UserManager non gestisce lo stato e da' NULL: i suoi utenti
+      // Legacy_UserManager non gestisce lo stato e dà NULL: i suoi utenti
       // sono sempre attivi
       User.Active := Query.FieldByName('SEC$ACTIVE').IsNull or Query.FieldByName('SEC$ACTIVE').AsBoolean;
       User.Admin := Query.FieldByName('SEC$ADMIN').AsBoolean;
@@ -385,23 +386,12 @@ begin
   Result := SqlUserRoles;
 end;
 
+// Modifica (2026-11-17, rilascio 042): la regola sta in TzFbSqlNames.Quote
+// (zFb.SqlNames), unica implementazione della libreria; QuoteName resta per
+// chi la chiama (zFbExpert.Child.Collation)
 class function TzFbSecurity.QuoteName(const Name: string): string;
-var
-  Index: Integer;
-  Regular: Boolean;
 begin
-  // identificatore regolare: lettere maiuscole, cifre, _ e $, non in testa
-  // una cifra; i nomi creati fra virgolette restano fra virgolette
-  Regular := (Name <> '') and CharInSet(Name[1], ['A' .. 'Z']);
-
-  for Index := 2 to Length(Name) do
-    if not CharInSet(Name[Index], ['A' .. 'Z', '0' .. '9', '_', '$']) then
-      Regular := False;
-
-  if Regular then
-    Result := Name
-  else
-    Result := '"' + StringReplace(Name, '"', '""', [rfReplaceAll]) + '"';
+  Result := TzFbSqlNames.Quote(Name);
 end;
 
 class function TzFbSecurity.QuoteText(const Text: string): string;
@@ -429,7 +419,7 @@ begin
     if User.LastName <> '' then
       Lines.Add('    LASTNAME ' + QuoteText(User.LastName));
 
-    // ACTIVE e' il valore predefinito
+    // ACTIVE è il valore predefinito
     if not User.Active then
       Lines.Add('    INACTIVE');
 
@@ -479,7 +469,7 @@ begin
     begin
       Lines.Insert(0, 'ALTER USER ' + QuoteName(Modified.Name) + ' SET');
 
-      // lo stesso nome puo' esistere per piu' gestori: si cambia quello letto
+      // lo stesso nome può esistere per più gestori: si cambia quello letto
       if Original.Plugin <> '' then
         Lines.Add('    USING PLUGIN ' + Original.Plugin);
 
@@ -532,8 +522,8 @@ var
     Script.Add('/* ' + Text + ' */');
   end;
 
-  // Clause contiene gia' la clausola ON con la parola chiave del tipo di
-  // oggetto, perche' cambia da tipo a tipo: ON PROCEDURE, ON SEQUENCE,
+  // Clause contiene già la clausola ON con la parola chiave del tipo di
+  // oggetto, perché cambia da tipo a tipo: ON PROCEDURE, ON SEQUENCE,
   // oppure solo ON per le relazioni
   procedure AddCommands(const SQL, Clause: string);
   var
@@ -661,7 +651,7 @@ begin
     User := TzFbSecurity.ReadUser(Session, Name, '');
 
     if not Assigned(User) then
-      raise Exception.Create('L''utente ' + Name + ' non esiste sul server o non e'' visibile da questo collegamento');
+      raise Exception.Create('L''utente ' + Name + ' non esiste sul server o non è visibile da questo collegamento');
 
     FOriginal := User;
   end;
@@ -787,7 +777,7 @@ begin
 
   if FModified.Name = '' then
   begin
-    FErrorText := 'Il nome dell''utente non puo'' essere vuoto';
+    FErrorText := 'Il nome dell''utente non può essere vuoto';
     SetState(uesErrore);
     Exit;
   end;
@@ -847,7 +837,7 @@ begin
   // si rilegge dal server: il gestore di un utente nuovo lo sceglie Firebird
   User := TzFbSecurity.ReadUser(FSession, FModified.Name, FModified.Plugin);
 
-  // se il server non lo mostra ancora, l'originale e' la copia compilata:
+  // se il server non lo mostra ancora, l'originale è la copia compilata:
   // l'utente esiste comunque, e la finestra non deve tornare a "nuovo"
   if not Assigned(User) then
   begin

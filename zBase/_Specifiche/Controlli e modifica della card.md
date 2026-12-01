@@ -1,8 +1,8 @@
 ---
 area: Controlli e modifica della card
 progetto: zBase
-aggiornato: 2026-11-01
-rilascio: OUT/20261101-specifiche-vive-zdbcard/003
+aggiornato: 2026-11-19
+rilascio: OUT/20261119-card-chiavi-e-righe-a-bordo-uniforme/001
 ---
 
 # Controlli e modifica della card
@@ -11,7 +11,7 @@ Questa specifica descrive le regole di `TzDbCard` e dei suoi controlli (`TzContr
 
 **Come funziona.** `TzDbCard` è un frame legato a un `TzFbDataSet` (`zDataSet`) e a un `TzDbCardProps` (le impostazioni, dal dizionario LZ). `zControls` è la collezione dei controlli, uno per campo, ognuno con il proprio editor DevExpress (`cxCustomEdit`). Le impostazioni dicono quali campi mostrare e come; il dataset dice cosa è obbligatorio o in sola lettura per il database; il programma può forzare la sola lettura o nascondere campi da codice.
 
-**Test che coprono quest'area.** `Test.zDbCard.Estrazioni` per `MakeUniqueName` e `EstraiCaptionDaIdDataSet`. Il resto richiede una card con finestra e dataset e si prova sul banco: nessun test automatico.
+**Test che coprono quest'area.** `Test.zDbCard.Estrazioni` per `MakeUniqueName`, `EstraiCaptionDaIdDataSet`, `IsChiavePropriaOid`, `IsChiaveAssegnataDalDatabase` e `TipoControlloChiaveAssegnata`. Il resto richiede una card con finestra e dataset e si prova sul banco: nessun test automatico.
 
 ## ZDBCARD-CTL-001 Modificabilità di un campo
 `TzControl.GetEditability` sceglie fra tre stati. È in sola lettura (`edReadOnly`) se il controllo ha `ReadOnly` o `ForcedReadOnly`, oppure se il campo del dataset è in sola lettura (`FieldReadOnly`) a meno che sia un lookup con `LookupIgnoreFieldReadOnly` (i lookup su campi di join), oppure se la card è in sola lettura. Altrimenti è obbligatorio (`edRequired`) se `Required` o `FieldRequired` (cioè il campo è `Required` nel dataset); altrimenti normale. Ogni cambio di `ReadOnly`, `FieldReadOnly`, `ForcedReadOnly`, `Required`, `FieldRequired` e `LookupIgnoreFieldReadOnly` riapplica lo stato all'editor, tranne per i gruppi (`ctGroupBox`, `ctCheckGroupBox`) che non hanno uno stato di modifica. Il dominio (`Domain.Required`) non conta: non funziona con i campi di join.
@@ -107,6 +107,29 @@ Questa specifica descrive le regole di `TzDbCard` e dei suoi controlli (`TzContr
 - **Dato** un lookup il cui record scelto ha `DISABLED = 'S'`
 - **Quando** la card controlla il record
 - **Allora** `LookupRecordValid` è falso e `CheckLookupRecordValid` solleva l'eccezione con il messaggio di disabilitato
+
+## ZDBCARD-CTL-011 Chiave primaria assegnata dal database
+Un campo è una chiave assegnata dal database (`IsChiaveAssegnataDalDatabase`) quando è l'unico campo della chiave primaria del dataset (`PrimaryKeyFields`) e il valore non lo scrive l'utente: il dataset ha un generatore (`GeneratorName` non vuoto), oppure il campo è la chiave propria su `OBJECTS` (Mantis #294, `IsChiavePropriaOid`: il dominio è una scelta su `OBJECTS` che ha per tabella e campo la tabella del dataset e il campo stesso). Il controllo di una chiave così esce sempre in sola lettura (`ReadOnly` vero) e mai come scelta o contatore: `ctLookup`, `ctLookupExt`, `ctLookupHyperLink` e `ctSpin` diventano `ctEdit` (`TipoControlloChiaveAssegnata`); gli altri tipi restano. Vale anche quando il tipo o la modificabilità sono scritti nel dizionario, per i campi aggiunti in coda perché mancano dalle impostazioni e quando un controllo viene ricostruito (`AssignControlProps`). Restano fuori, e quindi come li dichiara il dizionario: una chiave composta, una chiave digitata dall'utente (dataset senza generatore, per esempio il codice di una tabella di base), un campo che non è la chiave. Tipo e sola lettura imposti dalla regola finiscono nelle impostazioni al primo salvataggio (`SaveToProps`), come ogni altra proprietà del controllo.
+
+### Scenario: identificativo da generatore dichiarato come contatore
+- **Dato** un dataset con generatore e chiave `ID_AULA`, e il controllo `ID_AULA` dichiarato nel dizionario come `ctSpin` modificabile
+- **Quando** la card carica i controlli
+- **Allora** `ID_AULA` è un campo semplice in sola lettura
+
+### Scenario: chiave propria su OBJECTS dichiarata come scelta
+- **Dato** un dataset senza generatore sulla tabella `AZIENDE_SEDI_OPERATIVE`, con chiave `ID_SEDE_OPERATIVA` e dominio che è una scelta su `OBJECTS` verso lo stesso campo, e il controllo dichiarato `ctLookup`
+- **Quando** la card carica i controlli
+- **Allora** `ID_SEDE_OPERATIVA` è un campo semplice in sola lettura
+
+### Scenario: codice digitato dall'utente
+- **Dato** un dataset senza generatore con chiave `CODICE` e dominio a campo semplice
+- **Quando** la card carica i controlli
+- **Allora** `CODICE` resta modificabile, con il tipo dichiarato
+
+### Scenario: chiave composta
+- **Dato** un dataset con generatore e chiave `ID_CORSO;ANNO`
+- **Quando** la card carica i controlli
+- **Allora** `ID_CORSO` e `ANNO` restano come li dichiara il dizionario
 
 ## Divergenze note
 

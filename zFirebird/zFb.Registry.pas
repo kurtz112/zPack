@@ -2,9 +2,16 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-14
+// Ultima modifica: 2026-11-26
 // ---------------------------------------------------------------------------
 unit zFb.Registry;
+
+// Modifica (2026-11-26, rilascio 005): ogni registrazione ha un
+// identificativo ("id" nel file) e puo' indicare il suo database MASTER di
+// confronto ("compareMaster", l'identificativo di un'altra registrazione),
+// come in IBExpert: il confronto dei metadati lo preimposta. L'identificativo
+// regge un master rinominato o spostato. Un registro scritto prima non li ha:
+// gli identificativi nascono alla lettura e restano al primo salvataggio.
 
 // Registro dei database: elenco dei collegamenti salvati, con lettura e
 // scrittura su file JSON.
@@ -12,12 +19,12 @@ unit zFb.Registry;
 // Nasce da zFbExpert.Registry per essere usato da ogni programma che tiene un
 // elenco di database Firebird (zFbExpert, GestyTools, zFbScript...): il nome
 // dell'applicazione decide la cartella predefinita in %APPDATA%, e il
-// percorso del file si puo' sostituire da riga di comando con
-// --registro <file>, cosi' un banco di prova lavora su un registro proprio
+// percorso del file si può sostituire da riga di comando con
+// --registro <file>, così un banco di prova lavora su un registro proprio
 // senza toccare quello dell'utente.
 //
 // Cartelle (dal 2026-11-14): i database si raggruppano in cartelle annidabili,
-// ognuna con nome, icona e colore, come in IBExpert. L'icona e' il percorso di
+// ognuna con nome, icona e colore, come in IBExpert. L'icona è il percorso di
 // un file (.ico, .png, .svg, .bmp, o un .exe/.dll da cui prenderla, per farla
 // puntare all'icona del prodotto) oppure, come nei registri scritti prima, il
 // nome di un file svg della lista unica dx.Immagini, senza estensione. Una registrazione indica la
@@ -32,7 +39,7 @@ unit zFb.Registry;
 //     "databases": [ { "alias": "...", "server": "localhost", "port": 3050,
 //     "database": "...", "user": "SYSDBA", "charset": "UTF8",
 //     "clientLibrary": "", "embedded": false, "role": "",
-//     "folder": "{GUID}",
+//     "folder": "{GUID}", "id": "{GUID}", "compareMaster": "{GUID}",
 //     "password": "<CryptProtectData in Base64>" } ] }
 
 interface
@@ -69,14 +76,14 @@ type
     constructor Create;
     destructor Destroy; override;
 
-    // copia nome, icona e colore: non l'identificativo ne' il contenuto
+    // copia nome, icona e colore: non l'identificativo né il contenuto
     procedure Assign(Source: TPersistent); override;
 
-    // True se la cartella e' Other o sta dentro Other, a qualunque livello
+    // True se la cartella è Other o sta dentro Other, a qualunque livello
     function IsInside(Other: TzFbDatabaseFolder): Boolean;
 
-    // True se il nome dell'icona e' il percorso di un file e non il nome di
-    // un'icona della lista: contiene una barra o i due punti dell'unita'
+    // True se il nome dell'icona è il percorso di un file e non il nome di
+    // un'icona della lista: contiene una barra o i due punti dell'unità
     class function IsImageFile(const aImageName: string): Boolean;
 
     property Id: string read FId;
@@ -102,7 +109,7 @@ type
 
   // Parametri di un singolo database registrato.
   // Discende da TPersistent con proprieta' pubblicate: una finestra di
-  // registrazione la puo' mostrare con un TcxRTTIInspector senza layout.
+  // registrazione la può mostrare con un TcxRTTIInspector senza layout.
   TzFbDatabaseRegistration = class(TPersistent)
   private
     FAlias: string;
@@ -117,23 +124,31 @@ type
     FSavePassword: Boolean;
     FRole: string;
     FFolder: TzFbDatabaseFolder;
+    FId: string;
+    FCompareMasterId: string;
     function GetDisplayName: string;
   public
     constructor Create;
-    // copia anche la cartella: la finestra di registrazione lavora su una
-    // copia e la riassegna all'originale
+    // copia anche la cartella e il master di confronto, non l'identificativo:
+    // la finestra di registrazione lavora su una copia e la riassegna
+    // all'originale
     procedure Assign(Source: TPersistent); override;
+
+    property Id: string read FId;
+    // identificativo della registrazione che fa da master nel confronto dei
+    // metadati; vuoto = nessuno
+    property CompareMasterId: string read FCompareMasterId write FCompareMasterId;
 
     // Due registrazioni indicano lo stesso database quando coincidono
     // server, porta e percorso: serve al gestore di sessioni per non aprire
     // due volte la stessa connessione.
     function IsSameDatabase(Other: TzFbDatabaseRegistration): Boolean;
 
-    // Descrizione mostrata negli elenchi: l'alias se c'e', altrimenti il nome
+    // Descrizione mostrata negli elenchi: l'alias se c'è, altrimenti il nome
     // del file preceduto dal server.
     property DisplayName: string read GetDisplayName;
 
-    // cartella del registro che contiene il database; nil = radice. Non e'
+    // cartella del registro che contiene il database; nil = radice. Non è
     // pubblicata: l'ispettore della registrazione non la mostra, la cartella
     // si cambia con il trascinamento o con TzFbDatabaseRegistry.MoveRegistration
     property Folder: TzFbDatabaseFolder read FFolder write FFolder;
@@ -176,20 +191,25 @@ type
     procedure Remove(Registration: TzFbDatabaseRegistration);
     function IndexOf(Registration: TzFbDatabaseRegistration): Integer;
     function FindByAlias(const Alias: string): TzFbDatabaseRegistration;
+    function FindById(const aId: string): TzFbDatabaseRegistration;
+    // master di confronto del database di Registration: la voce del registro
+    // indicata dalla sua (o, per una copia come quella di una sessione, dalla
+    // voce dello stesso database); nil se non c'e' o non esiste piu'
+    function CompareMasterOf(Registration: TzFbDatabaseRegistration): TzFbDatabaseRegistration;
     // registrazione dello stesso database (server, porta e percorso), o nil
     function FindSameDatabase(Registration: TzFbDatabaseRegistration): TzFbDatabaseRegistration;
 
     // Cartelle. Parent nil = radice.
     function AddFolder(Parent: TzFbDatabaseFolder; const aName: string): TzFbDatabaseFolder;
     // Toglie la cartella; sottocartelle e database passano alla cartella che
-    // la conteneva, cosi' nessuna registrazione si perde.
+    // la conteneva, così nessuna registrazione si perde.
     procedure RemoveFolder(Folder: TzFbDatabaseFolder);
     // Sposta una cartella dentro un'altra (nil = radice). False, senza
-    // spostare, se la destinazione e' la cartella stessa o sta dentro di lei.
+    // spostare, se la destinazione è la cartella stessa o sta dentro di lei.
     function MoveFolder(Folder, NewParent: TzFbDatabaseFolder): Boolean;
     procedure MoveRegistration(Registration: TzFbDatabaseRegistration; Folder: TzFbDatabaseFolder);
     function FindFolder(const aId: string): TzFbDatabaseFolder;
-    // tutte le cartelle, in profondita', nell'ordine dell'albero
+    // tutte le cartelle, in profondità, nell'ordine dell'albero
     procedure AllFolders(Target: TList<TzFbDatabaseFolder>);
     // database contenuti direttamente nella cartella (nil = radice)
     function RegistrationCount(Folder: TzFbDatabaseFolder): Integer;
@@ -227,9 +247,9 @@ uses
 // La password viene cifrata con l'API di Windows CryptProtectData, legata
 // all'utente che ha salvato il registro: il file copiato su un'altra macchina
 // o letto da un altro utente restituisce stringa vuota e la password va
-// ridigitata. Non e' un contenitore di segreti, e' l'equivalente di quello che
+// ridigitata. Non è un contenitore di segreti, è l'equivalente di quello che
 // fanno i browser per le credenziali salvate. La descrizione passata all'API
-// e' solo un'etichetta: non entra nella cifratura, quindi un registro scritto
+// è solo un'etichetta: non entra nella cifratura, quindi un registro scritto
 // con un nome di applicazione si legge anche con un altro.
 // ---------------------------------------------------------------------------
 
@@ -459,6 +479,7 @@ constructor TzFbDatabaseRegistration.Create;
 begin
   inherited Create;
 
+  FId := TGUID.NewGuid.ToString;
   FServerName := 'localhost';
   FPort := 3050;
   FUserName := 'SYSDBA';
@@ -491,6 +512,7 @@ begin
   FSavePassword := Origine.SavePassword;
   FRole := Origine.Role;
   FFolder := Origine.Folder;
+  FCompareMasterId := Origine.CompareMasterId;
 end;
 
 function TzFbDatabaseRegistration.GetDisplayName: string;
@@ -598,8 +620,54 @@ begin
 end;
 
 procedure TzFbDatabaseRegistry.Remove(Registration: TzFbDatabaseRegistration);
+var
+  Voce: TzFbDatabaseRegistration;
 begin
+  // chi la usava come master di confronto resta senza
+  if Assigned(Registration) then
+    for Voce in FItems do
+      if SameText(Voce.CompareMasterId, Registration.Id) then
+        Voce.CompareMasterId := '';
+
   FItems.Remove(Registration);
+end;
+
+function TzFbDatabaseRegistry.FindById(const aId: string): TzFbDatabaseRegistration;
+var
+  Voce: TzFbDatabaseRegistration;
+begin
+  Result := nil;
+
+  if aId = '' then
+    Exit;
+
+  for Voce in FItems do
+    if SameText(Voce.Id, aId) then
+      Exit(Voce);
+end;
+
+function TzFbDatabaseRegistry.CompareMasterOf(Registration: TzFbDatabaseRegistration): TzFbDatabaseRegistration;
+var
+  Voce: TzFbDatabaseRegistration;
+begin
+  Result := nil;
+
+  if not Assigned(Registration) then
+    Exit;
+
+  if IndexOf(Registration) >= 0 then
+    Exit(FindById(Registration.CompareMasterId));
+
+  // una copia: valgono le voci del registro, aggiornate anche se la copia
+  // (la sessione collegata) e' di prima della modifica
+  for Voce in FItems do
+    if Voce.IsSameDatabase(Registration) then
+    begin
+      Result := FindById(Voce.CompareMasterId);
+
+      if Assigned(Result) then
+        Exit;
+    end;
 end;
 
 function TzFbDatabaseRegistry.IndexOf(Registration: TzFbDatabaseRegistration): Integer;
@@ -666,7 +734,7 @@ begin
       Registration.Folder := Destinazione;
 
   // le sottocartelle si staccano prima di liberare la cartella, che le
-  // possiede e le libererebbe con se'
+  // possiede e le libererebbe con sé
   while Folder.Folders.Count > 0 do
   begin
     Figlia := Folder.Folders.Extract(Folder.Folders[0]);
@@ -684,7 +752,7 @@ begin
   if not Assigned(Folder) then
     Exit;
 
-  // una cartella non puo' finire dentro se stessa o dentro una sua figlia
+  // una cartella non può finire dentro se stessa o dentro una sua figlia
   if Assigned(NewParent) and NewParent.IsInside(Folder) then
     Exit;
 
@@ -762,6 +830,7 @@ var
   Voce: TJSONValue;
   Oggetto: TJSONObject;
   Registration: TzFbDatabaseRegistration;
+  Identificativo: string;
 
   procedure LeggiCartelle(Valore: TJSONValue; Parent: TzFbDatabaseFolder);
   var
@@ -818,7 +887,7 @@ begin
       Exit;
 
     // le cartelle prima dei database, che le indicano per identificativo;
-    // un registro senza "folders" (scritto prima delle cartelle) resta com'e'
+    // un registro senza "folders" (scritto prima delle cartelle) resta com'è
     LeggiCartelle(TJSONObject(Radice).GetValue('folders'), nil);
 
     Elenco := TJSONObject(Radice).GetValue('databases') as TJSONArray;
@@ -834,6 +903,15 @@ begin
       Oggetto := TJSONObject(Voce);
 
       Registration := Add;
+
+      // un identificativo ripetuto (registro copiato a mano) ne riceve uno
+      // nuovo, come per le cartelle
+      Identificativo := Oggetto.GetValue<string>('id', '');
+
+      if (Identificativo <> '') and not Assigned(FindById(Identificativo)) then
+        Registration.FId := Identificativo;
+
+      Registration.CompareMasterId := Oggetto.GetValue<string>('compareMaster', '');
       Registration.Alias := Oggetto.GetValue<string>('alias', '');
       Registration.ServerName := Oggetto.GetValue<string>('server', 'localhost');
       Registration.Port := Oggetto.GetValue<Integer>('port', 3050);
@@ -902,6 +980,11 @@ begin
     for Registration in FItems do
     begin
       Oggetto := TJSONObject.Create;
+
+      Oggetto.AddPair('id', Registration.Id);
+
+      if Registration.CompareMasterId <> '' then
+        Oggetto.AddPair('compareMaster', Registration.CompareMasterId);
 
       Oggetto.AddPair('alias', Registration.Alias);
       Oggetto.AddPair('server', Registration.ServerName);

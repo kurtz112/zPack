@@ -49,6 +49,12 @@ type
     function AggiornaEstremi(const IdDocumentoEsterno: string): TzProtocolloEsito; virtual;
     function Annulla(const IdDocumentoEsterno, Motivo: string): Boolean; virtual;
 
+    function InviaPec(const IdDocumentoEsterno: string;
+      const Invio: TzProtocolloInvioPec): TzProtocolloEsitoInvio; virtual;
+    function VerificaInvio(const IdDocumentoEsterno: string): TzProtocolloEsitoVerificaInvio; virtual;
+    function InviaMail(const IdDocumentoEsterno: string;
+      const Invio: TzProtocolloInvioMail): TzProtocolloEsitoInvio; virtual;
+
     function RicercaPerSoggetto(const ChiaveRicerca: string): TArray<TzProtocolloDocumentoTrovato>; virtual;
     function RicercaPerPeriodo(const DalGiorno, AlGiorno: TDate): TArray<TzProtocolloDocumentoTrovato>; virtual;
     function ScaricaAllegati(const IdDocumentoEsterno,
@@ -148,6 +154,27 @@ function TzProtocolloProviderBase.Annulla(const IdDocumentoEsterno, Motivo: stri
 begin
   result := False;
   NonSupportato('Annulla');
+end;
+
+function TzProtocolloProviderBase.InviaPec(const IdDocumentoEsterno: string;
+  const Invio: TzProtocolloInvioPec): TzProtocolloEsitoInvio;
+begin
+  result.Clear;
+  NonSupportato('InviaPec');
+end;
+
+function TzProtocolloProviderBase.VerificaInvio(const IdDocumentoEsterno: string): TzProtocolloEsitoVerificaInvio;
+begin
+  result.Clear;
+  NonSupportato('VerificaInvio');
+end;
+
+// ZC 28.11.2026: come InviaPec, non ridefinita = non supportata, cosi' i fornitori esistenti non cambiano
+function TzProtocolloProviderBase.InviaMail(const IdDocumentoEsterno: string;
+  const Invio: TzProtocolloInvioMail): TzProtocolloEsitoInvio;
+begin
+  result.Clear;
+  NonSupportato('InviaMail');
 end;
 
 function TzProtocolloProviderBase.RicercaPerSoggetto(const ChiaveRicerca: string): TArray<TzProtocolloDocumentoTrovato>;

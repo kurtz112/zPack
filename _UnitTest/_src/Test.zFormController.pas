@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-01
+// Ultima modifica: 2026-11-27
 // ---------------------------------------------------------------------------
 unit Test.zFormController;
 
@@ -21,7 +21,9 @@ unit Test.zFormController;
 //   - l'interfaccia IzLayoutMaintenance senza conteggio dei riferimenti
 //     (ZBASE-FRM-013);
 //   - il resoconto delle risoluzioni dei layout, funzione di sola lettura
-//     (ZBASE-FRM-017).
+//     (ZBASE-FRM-017);
+//   - AfterResize innocua senza modulo dati e la riduzione proporzionale delle
+//     dimensioni, funzione pura (ZBASE-FRM-015).
 //
 // Nessuna prova mostra una form: il proprietario con finestra e' una form
 // creata con CreateNew e mai mostrata.
@@ -102,6 +104,35 @@ type
     // ZBASE-FRM-017
     [Test]
     procedure ResetItemSize_SenzaLayout_NonSolleva;
+    // ZBASE-FRM-015
+    [Test]
+    procedure AfterResize_SenzaModuloDati_NonSolleva;
+    // ZBASE-FRM-015
+    [Test]
+    procedure AfterResize_BuildGuiFalso_NonSolleva;
+  end;
+
+  [TestFixture]
+  TTestRiduzioneProporzionale = class
+  public
+    // ZBASE-FRM-015
+    [Test]
+    procedure SommaCheCiSta_NonCambia;
+    // ZBASE-FRM-015
+    [Test]
+    procedure SommaTroppoGrande_RiduceNelloStessoRapporto;
+    // ZBASE-FRM-015
+    [Test]
+    procedure Minimo_NonSiScendeSotto;
+    // ZBASE-FRM-015
+    [Test]
+    procedure MinimoSopraLaDimensione_NonCresce;
+    // ZBASE-FRM-015
+    [Test]
+    procedure DisponibileNonPositivo_NonCambia;
+    // ZBASE-FRM-015
+    [Test]
+    procedure ElencoVuoto_RestituisceVuoto;
   end;
 
   [TestFixture]
@@ -353,6 +384,108 @@ begin
     end);
 end;
 
+procedure TTestFormController.AfterResize_SenzaModuloDati_NonSolleva;
+begin
+  // TBaseForm.FormResize arriva anche prima che la form abbia il modulo dati
+  Assert.WillNotRaiseAny(
+    procedure
+    begin
+      FController.AfterResize;
+    end);
+end;
+
+procedure TTestFormController.AfterResize_BuildGuiFalso_NonSolleva;
+var
+  Modulo: TzDataModule;
+begin
+  FModuli := TzDataModules.Create(TzDataModule, 'DataModules', -1, nil, False);
+  Modulo := FModuli.Add;
+  Modulo.Name := 'ModuloDiProva';
+  FController.zDataModule := Modulo;
+
+  Assert.WillNotRaiseAny(
+    procedure
+    begin
+      FController.AfterResize;
+    end);
+  Assert.IsNull(FController.LayoutController.dxLayoutControl);
+end;
+
+{ TTestRiduzioneProporzionale }
+
+procedure TTestRiduzioneProporzionale.SommaCheCiSta_NonCambia;
+var
+  Nuove: TArray<Integer>;
+begin
+  Nuove := RiduciInProporzione([600, 400], [50, 50], 1000);
+
+  Assert.AreEqual(2, Integer(Length(Nuove)));
+  Assert.AreEqual(600, Nuove[0]);
+  Assert.AreEqual(400, Nuove[1]);
+end;
+
+procedure TTestRiduzioneProporzionale.SommaTroppoGrande_RiduceNelloStessoRapporto;
+var
+  Nuove: TArray<Integer>;
+begin
+  // Tre pannelli da 600 in 900 pixel: ognuno 300
+  Nuove := RiduciInProporzione([600, 600, 600], [50, 50, 50], 900);
+
+  Assert.AreEqual(300, Nuove[0]);
+  Assert.AreEqual(300, Nuove[1]);
+  Assert.AreEqual(300, Nuove[2]);
+
+  // Proporzioni diverse: 800 e 400 in 600 diventano 400 e 200
+  Nuove := RiduciInProporzione([800, 400], [50, 50], 600);
+
+  Assert.AreEqual(400, Nuove[0]);
+  Assert.AreEqual(200, Nuove[1]);
+end;
+
+procedure TTestRiduzioneProporzionale.Minimo_NonSiScendeSotto;
+var
+  Nuove: TArray<Integer>;
+begin
+  // 1000 e 100 in 220: il rapporto darebbe 200 e 20, il secondo si ferma a 50
+  Nuove := RiduciInProporzione([1000, 100], [50, 50], 220);
+
+  Assert.AreEqual(200, Nuove[0]);
+  Assert.AreEqual(50, Nuove[1]);
+end;
+
+procedure TTestRiduzioneProporzionale.MinimoSopraLaDimensione_NonCresce;
+var
+  Nuove: TArray<Integer>;
+begin
+  // Un elemento gia' sotto il suo minimo resta com'e': la riduzione non aumenta mai
+  Nuove := RiduciInProporzione([1000, 30], [50, 50], 500);
+
+  Assert.AreEqual(30, Nuove[1]);
+  Assert.IsTrue(Nuove[0] < 1000);
+end;
+
+procedure TTestRiduzioneProporzionale.DisponibileNonPositivo_NonCambia;
+var
+  Nuove: TArray<Integer>;
+begin
+  Nuove := RiduciInProporzione([600, 400], [50, 50], 0);
+  Assert.AreEqual(600, Nuove[0]);
+  Assert.AreEqual(400, Nuove[1]);
+
+  Nuove := RiduciInProporzione([600, 400], [50, 50], -100);
+  Assert.AreEqual(600, Nuove[0]);
+  Assert.AreEqual(400, Nuove[1]);
+end;
+
+procedure TTestRiduzioneProporzionale.ElencoVuoto_RestituisceVuoto;
+var
+  Nuove: TArray<Integer>;
+begin
+  Nuove := RiduciInProporzione([], [], 500);
+
+  Assert.AreEqual(0, Integer(Length(Nuove)));
+end;
+
 { TTestRapportoRisoluzioni }
 
 procedure TTestRapportoRisoluzioni.Setup;
@@ -483,5 +616,6 @@ end;
 initialization
   TDUnitX.RegisterTestFixture(TTestFormController);
   TDUnitX.RegisterTestFixture(TTestRapportoRisoluzioni);
+  TDUnitX.RegisterTestFixture(TTestRiduzioneProporzionale);
 
 end.

@@ -12,7 +12,7 @@ unit zFb.Profiler;
 // registrate e dei tempi per istruzione, eliminazione delle sessioni.
 //
 // Nasce dalla SQL di zFbExpert.Child.Profiler (fase 6d dell'architettura
-// riusabile). Non ha form: la parte visiva e' TzFbProfilerFrame di
+// riusabile). Non ha form: la parte visiva è TzFbProfilerFrame di
 // zFb.ProfilerFrame.
 //
 // I risultati si leggono dalle tabelle e dalle viste che il profilatore crea
@@ -21,13 +21,13 @@ unit zFb.Profiler;
 // stanno qui e non nel package META. Se le tabelle non ci sono ancora la
 // lettura fallisce con l'errore del server, che risale.
 //
-// La sessione di profilatura e' legata al collegamento che l'ha aperta:
+// La sessione di profilatura è legata al collegamento che l'ha aperta:
 // l'istruzione da misurare gira sullo stesso collegamento (quello della
 // sessione della libreria), in una transazione propria.
 //
 // Ogni lettura e ogni comando apre e chiude una transazione propria e breve.
 // I dataset leggono tutte le righe prima della conferma (FetchOptions.Mode =
-// fmAll), cosi' restano navigabili a transazione chiusa, come in
+// fmAll), così restano navigabili a transazione chiusa, come in
 // TzFbMonitor.
 //
 // RDB$PROFILER.DISCARD non c'entra con l'eliminazione di una sessione
@@ -89,14 +89,14 @@ type
   public
     destructor Destroy; override;
 
-    // Testi delle letture: sessioni registrate, dalla piu' recente, e tempi
-    // per istruzione della sessione :PROFILE_ID, dalla piu' lenta.
+    // Testi delle letture: sessioni registrate, dalla più recente, e tempi
+    // per istruzione della sessione :PROFILE_ID, dalla più lenta.
     class function SessionsSql: string; static;
     class function ResultsSql: string; static;
 
     // Sessione di profilatura sul collegamento della connessione.
     // StartSession restituisce l'identificativo (PROFILE_ID) e rifiuta
-    // (EzFbProfilerRefused) se una sessione aperta da qui e' ancora attiva.
+    // (EzFbProfilerRefused) se una sessione aperta da qui è ancora attiva.
     // FinishSession con Flush scarica subito i dati nelle tabelle PLG$PROF_*:
     // senza, restano in memoria fino al prossimo scarico. CancelSession
     // scarta i dati della sessione corrente senza scaricarli.
@@ -106,7 +106,7 @@ type
 
     // Apre una sessione, esegue l'istruzione, chiude la sessione scaricando
     // i dati e conferma. ReturnsRows: l'istruzione restituisce righe (le
-    // legge tutte, cosi' la misura comprende la lettura). Description vuota
+    // legge tutte, così la misura comprende la lettura). Description vuota
     // = 'zFb <data e ora>'. Gli errori del server risalgono, dopo aver
     // chiuso la sessione e annullato la transazione.
     function Execute(const SQL: string; const ReturnsRows: Boolean; const Description: string = ''): TzFbProfilerOutcome;
@@ -181,7 +181,7 @@ const
   SqlDeleteSession = 'DELETE FROM PLG$PROF_SESSIONS WHERE PLG$PROF_SESSIONS.PROFILE_ID = :PROFILE_ID';
   SqlDeleteAllSessions = 'DELETE FROM PLG$PROF_SESSIONS';
 
-  // RDB$PROFILER.START_SESSION: DESCRIPTION e' VARCHAR(255)
+  // RDB$PROFILER.START_SESSION: DESCRIPTION è VARCHAR(255)
   LunghezzaDescrizione = 255;
 
 class function TzFbProfiler.SessionsSql: string;
@@ -276,7 +276,7 @@ begin
     raise EzFbProfilerRefused.Create('Profilatore senza database.');
 
   if not FConnection.Connected then
-    raise EzFbProfilerRefused.Create('Il database non e'' collegato.');
+    raise EzFbProfilerRefused.Create('Il database non è collegato.');
 end;
 
 procedure TzFbProfiler.StartTransaction;
@@ -300,7 +300,7 @@ begin
   Result.SQL.Text := SQL;
 end;
 
-// Esegue un comando nella transazione gia' aperta dal chiamante.
+// Esegue un comando nella transazione già aperta dal chiamante.
 procedure TzFbProfiler.ExecuteCommand(const SQL: string);
 var
   Command: TFDQuery;
@@ -324,7 +324,7 @@ begin
   CheckConnected;
 
   if SessionActive then
-    raise EzFbProfilerRefused.CreateFmt('La sessione di profilatura %d e'' ancora aperta: va chiusa prima di aprirne un''altra.', [FActiveProfileId]);
+    raise EzFbProfilerRefused.CreateFmt('La sessione di profilatura %d è ancora aperta: va chiusa prima di aprirne un''altra.', [FActiveProfileId]);
 
   Command := NewCommand(SqlStartSession);
   try
@@ -401,7 +401,7 @@ begin
     raise EzFbProfilerRefused.Create('Nessuna istruzione da profilare.');
 
   if SessionActive then
-    raise EzFbProfilerRefused.CreateFmt('La sessione di profilatura %d e'' ancora aperta: va chiusa prima di profilare un''altra istruzione.', [FActiveProfileId]);
+    raise EzFbProfilerRefused.CreateFmt('La sessione di profilatura %d è ancora aperta: va chiusa prima di profilare un''altra istruzione.', [FActiveProfileId]);
 
   Text := Description;
 
@@ -413,7 +413,7 @@ begin
   try
     Starter.ParamByName('DESCRIZIONE').AsString := Copy(Text, 1, LunghezzaDescrizione);
 
-    // l'istruzione si passa al server com'e': niente parametri ne' macro di
+    // l'istruzione si passa al server com'è: niente parametri né macro di
     // FireDAC, che leggerebbero i due punti e le parentesi graffe
     Measured.ResourceOptions.ParamCreate := False;
     Measured.ResourceOptions.ParamExpand := False;

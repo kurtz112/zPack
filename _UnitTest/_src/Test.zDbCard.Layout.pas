@@ -142,6 +142,41 @@ type
     procedure Create_LarghezzaStretta_RowMaxSizeSuperaLaCapacitaInPixel;
   end;
 
+  // Requisito ZDBCARD-LAY-012 (righe a bordo uniforme) di
+  // zBase\_Specifiche\Layout della card.md
+  [TestFixture]
+  TTestJustifySpans = class
+  private
+    procedure Verifica(const Attesi, Ottenuti: TArray<integer>);
+  public
+    [Test]
+    procedure RigaQuasiPiena_SiAllargaFinoAlBordo;
+    [Test]
+    procedure ColonneMancanti_InProporzione;
+    [Test]
+    procedure TreCampi_RestoAlMenoServito;
+    [Test]
+    procedure Resto_AlCampoPiuLargo;
+    [Test]
+    procedure CampoFisso_NonSiAllarga;
+    [Test]
+    procedure TuttiFissi_Invariata;
+    [Test]
+    procedure RigaCorta_Invariata;
+    [Test]
+    procedure DueTerziEsatti_SiAllarga;
+    [Test]
+    procedure RigaPiena_Invariata;
+    [Test]
+    procedure GrigliaSpenta_Invariata;
+    [Test]
+    procedure CampoNonAgganciato_Invariata;
+    [Test]
+    procedure RigaVuota_Vuota;
+    [Test]
+    procedure FixedPiuCorto_TrattatoComeNonFisso;
+  end;
+
 implementation
 
 const
@@ -458,7 +493,93 @@ begin
   end;
 end;
 
+{ TTestJustifySpans }
+
+procedure TTestJustifySpans.Verifica(const Attesi, Ottenuti: TArray<integer>);
+var
+  i: integer;
+begin
+  Assert.AreEqual(Length(Attesi), Length(Ottenuti), 'numero di campi');
+  for i := 0 to High(Attesi) do
+    Assert.AreEqual(Attesi[i], Ottenuti[i], Format('campo %d', [i]));
+end;
+
+procedure TTestJustifySpans.RigaQuasiPiena_SiAllargaFinoAlBordo;
+begin
+  // 4 + 4 + 2 = 10 su 12: mancano 2 colonne, una a testa ai due campi larghi
+  Verifica([5, 5, 2], TzLayoutMetrics.JustifySpans([4, 4, 2], [false, false, false], 12));
+end;
+
+procedure TTestJustifySpans.ColonneMancanti_InProporzione;
+begin
+  // 6 + 3 = 9 su 12: le 3 mancanti si dividono 2 e 1
+  Verifica([8, 4], TzLayoutMetrics.JustifySpans([6, 3], [false, false], 12));
+end;
+
+procedure TTestJustifySpans.TreCampi_RestoAlMenoServito;
+begin
+  // 2 + 3 + 4 = 9 su 12: quote 0, 1 e 1, la colonna che resta va al primo
+  Verifica([3, 4, 5], TzLayoutMetrics.JustifySpans([2, 3, 4], [false, false, false], 12));
+end;
+
+procedure TTestJustifySpans.Resto_AlCampoPiuLargo;
+begin
+  // 3 + 3 + 3 + 2 = 11 su 12: la colonna che manca va al primo dei piu' larghi
+  Verifica([4, 3, 3, 2], TzLayoutMetrics.JustifySpans([3, 3, 3, 2], [false, false, false, false], 12));
+end;
+
+procedure TTestJustifySpans.CampoFisso_NonSiAllarga;
+begin
+  // Il campo con ColSpan fisso resta a 2: le colonne vanno all'altro
+  Verifica([2, 10], TzLayoutMetrics.JustifySpans([2, 7], [true, false], 12));
+end;
+
+procedure TTestJustifySpans.TuttiFissi_Invariata;
+begin
+  Verifica([4, 4, 2], TzLayoutMetrics.JustifySpans([4, 4, 2], [true, true, true], 12));
+end;
+
+procedure TTestJustifySpans.RigaCorta_Invariata;
+begin
+  // 7 su 12 e' meno di due terzi: la riga resta corta
+  Verifica([4, 3], TzLayoutMetrics.JustifySpans([4, 3], [false, false], 12));
+end;
+
+procedure TTestJustifySpans.DueTerziEsatti_SiAllarga;
+begin
+  // 8 su 12 sono due terzi esatti: la soglia e' compresa
+  Verifica([6, 6], TzLayoutMetrics.JustifySpans([4, 4], [false, false], 12));
+end;
+
+procedure TTestJustifySpans.RigaPiena_Invariata;
+begin
+  Verifica([6, 6], TzLayoutMetrics.JustifySpans([6, 6], [false, false], 12));
+end;
+
+procedure TTestJustifySpans.GrigliaSpenta_Invariata;
+begin
+  Verifica([4, 4], TzLayoutMetrics.JustifySpans([4, 4], [false, false], 0));
+  Verifica([1], TzLayoutMetrics.JustifySpans([1], [false], 1));
+end;
+
+procedure TTestJustifySpans.CampoNonAgganciato_Invariata;
+begin
+  // Uno span a zero indica un campo che avanza a pixel: la riga non si tocca
+  Verifica([6, 0, 4], TzLayoutMetrics.JustifySpans([6, 0, 4], [false, false, false], 12));
+end;
+
+procedure TTestJustifySpans.RigaVuota_Vuota;
+begin
+  Assert.AreEqual(0, Length(TzLayoutMetrics.JustifySpans([], [], 12)));
+end;
+
+procedure TTestJustifySpans.FixedPiuCorto_TrattatoComeNonFisso;
+begin
+  Verifica([5, 7], TzLayoutMetrics.JustifySpans([4, 6], [], 12));
+end;
+
 initialization
+  TDUnitX.RegisterTestFixture(TTestJustifySpans);
   TDUnitX.RegisterTestFixture(TTestRowModel);
   TDUnitX.RegisterTestFixture(TTestCardLayoutNames);
   TDUnitX.RegisterTestFixture(TTestLayoutCardAggiuntivi);

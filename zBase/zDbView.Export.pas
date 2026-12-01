@@ -34,12 +34,17 @@ procedure ExportViewCSV(view: TzDbView; const FileName: string);
 implementation
 
 uses
-  System.UITypes, System.IOUtils, Vcl.Forms, Winapi.ShellAPI, zBaseLib,
+  System.UITypes, System.IOUtils, System.Variants, System.Generics.Collections,
+  Data.DB, Vcl.Forms, Winapi.ShellAPI, zBaseLib,
+  cxEdit, cxImageComboBox, cxRadioGroup, cxGridDBTableView,
   zProgressBox, QExport4, QExport4ASCII, QExport4XLS, QExport4Xlsx,
   QExport4Dialog, fuQExport4Progress, QExport4Types, SmartInspect.Vcl,
   SmartInspect.Vcl.SiAuto, zMsg;
 
 type
+  // Mantis #356 - 2026-11-29: le colonne di TQExport4 sono protette
+  TQExportAccess = class(TQExport4);
+
   TdxExportHandler = class(TComponent, IcxExportProgress)
   private
     // IcxExportProgress
@@ -54,6 +59,10 @@ type
   private
     QExport: TQExport4;
     ProgressForm: TfmQExport4Progress;
+    // Mantis #356 - 2026-11-29: colonne a elenco di scelta, per indice della colonna esportata
+    View: TzDbView;
+    ChoiceColumns: TDictionary<Integer, TcxCustomEditProperties>;
+    procedure PrepareChoiceColumns;
     procedure OnBeginExport(Sender: TObject);
     procedure OnEndExport(Sender: TObject);
     procedure OnExportedRecord(Sender: TObject; RecNo: Integer);
@@ -61,6 +70,10 @@ type
     procedure OnGetExportText(Sender: TObject; ColNo: Integer; var Text: QEString);
     procedure OnStopExport(Sender: TObject; var CanContinue: Boolean);
   public
+    // AView assegnata: nelle celle delle colonne a elenco di scelta va la
+    // descrizione mostrata dalla griglia (solo per XLSX e XLS)
+    constructor Create(AView: TzDbView = nil);
+    destructor Destroy; override;
     procedure Execute(AQExport: TQExport4);
   end;
 
@@ -133,8 +146,10 @@ begin
 
   AddFileType('*.xlsx', 'Microsoft Excel formato XLSX (solo dati)');
   AddFileType('*.xlsx', 'Microsoft Excel formato XLSX (completo)');
-  AddFileType('*.xls', 'Microsoft Excel formato XLS (completo)');
+  // Mantis R-210 - 2026-11-18 (DIV-ESP-1): l'ordine segue TViewExportType, su cui ExportView2Excel
+  // calcola FilterIndex - 1: prima XLS solo dati, poi XLS completo (prima erano scambiati)
   AddFileType('*.xls', 'Microsoft Excel formato XLS (solo dati)');
+  AddFileType('*.xls', 'Microsoft Excel formato XLS (completo)');
   AddFileType('*.csv', 'Testo formato CSV');
 
   SaveDialog.FilterIndex := 0;
@@ -272,6 +287,33 @@ begin
     end;
 end;
 
+// Mantis #356 - 2026-11-29: per XLSX e XLS le intestazioni sono le didascalie
+// della griglia. QExport4 le vuole nella forma CAMPO=Didascalia: il solo testo,
+// come lo passa GetExportedFields, viene ignorato e l'intestazione diventa il
+// DisplayLabel del campo.
+procedure GetExportedFieldsAsShown(view: TzDbView; Fields, Captions: TStrings);
+var
+  i: Integer;
+  Column: TcxGridDBColumn;
+  ColumnCaption: string;
+begin
+  GetExportedFields(view, Fields, Captions);
+  Captions.Clear;
+
+  for i := 0 to view.cxGridDBTableView.ColumnCount - 1 do
+  begin
+    Column := view.cxGridDBTableView.Columns[i];
+
+    if not Column.Visible then
+      Continue;
+
+    ColumnCaption := Trim(Column.Caption.Replace(#13, '').Replace(#10, ' '));
+
+    if not ColumnCaption.IsEmpty then
+      Captions.Add(Column.DataBinding.FieldName + '=' + ColumnCaption);
+  end;
+end;
+
 procedure InitFormats(Formats: TQExportFormats);
 begin
   Formats.TimeFormat := 'hh:mm';
@@ -355,11 +397,11 @@ begin
   end;
 end;
 
-procedure doExport(AQExport: TQExport4);
+procedure doExport(AQExport: TQExport4; AView: TzDbView = nil);
 var
   QExportHandler: TQExportHandler;
 begin
-  QExportHandler := TQExportHandler.Create;
+  QExportHandler := TQExportHandler.Create(AView);
   try
     QExportHandler.Execute(AQExport);
   finally
@@ -387,9 +429,10 @@ begin
     QExport4Xlsx.DataSet := view.zDataSet;
     QExport4Xlsx.AutoTruncateValue := true; // Mail Paolo 14.06.2025
 
-    GetExportedFields(view, QExport4Xlsx.ExportedFields, QExport4Xlsx.Captions);
+    // Mantis #356 - 2026-11-29: intestazioni e descrizioni come in griglia
+    GetExportedFieldsAsShown(view, QExport4Xlsx.ExportedFields, QExport4Xlsx.Captions);
     InitFormats(QExport4Xlsx.Formats);
-    doExport(QExport4Xlsx);
+    doExport(QExport4Xlsx, view);
   finally
     FreeAndNil(QExport4Xlsx);
   end;
@@ -405,9 +448,10 @@ begin
     QExport4XLS.DataSet := view.zDataSet;
     QExport4XLS.AutoTruncateValue := true; // Mail Paolo 14.06.2025
 
-    GetExportedFields(view, QExport4XLS.ExportedFields, QExport4XLS.Captions);
+    // Mantis #356 - 2026-11-29: intestazioni e descrizioni come in griglia
+    GetExportedFieldsAsShown(view, QExport4XLS.ExportedFields, QExport4XLS.Captions);
     InitFormats(QExport4XLS.Formats);
-    doExport(QExport4XLS);
+    doExport(QExport4XLS, view);
   finally
     FreeAndNil(QExport4XLS);
   end;
@@ -434,6 +478,53 @@ begin
 end;
 
 { TQExportHandler }
+
+constructor TQExportHandler.Create(AView: TzDbView);
+begin
+  inherited Create;
+  View := AView;
+  ChoiceColumns := TDictionary<Integer, TcxCustomEditProperties>.Create;
+end;
+
+destructor TQExportHandler.Destroy;
+begin
+  FreeAndNil(ChoiceColumns);
+  inherited;
+end;
+
+// Mantis #356 - 2026-11-29: va chiamata a colonne di QExport4 gia' create e
+// prima che siano scritte le righe (OnBeginExport). La colonna a elenco di
+// scelta diventa di testo, altrimenti un codice numerico verrebbe scritto dal
+// valore del campo e non dal testo
+procedure TQExportHandler.PrepareChoiceColumns;
+var
+  i: Integer;
+  Field: TField;
+  Column: TcxGridDBColumn;
+  Properties: TcxCustomEditProperties;
+begin
+  ChoiceColumns.Clear;
+
+  if not Assigned(View) then
+    Exit;
+
+  for i := 0 to TQExportAccess(QExport).Columns.Count - 1 do
+  begin
+    Field := QExport.DataSet.Fields[TQExportAccess(QExport).Columns[i].Number];
+    Column := View.cxGridDBTableView.GetColumnByFieldName(Field.FieldName);
+
+    if not Assigned(Column) then
+      Continue;
+
+    Properties := Column.GetProperties;
+
+    if (Properties is TcxCustomImageComboBoxProperties) or (Properties is TcxCustomRadioGroupProperties) then
+    begin
+      ChoiceColumns.Add(i, Properties);
+      TQExportAccess(QExport).Columns[i].ColType := ectString;
+    end;
+  end;
+end;
 
 procedure TQExportHandler.Execute(AQExport: TQExport4);
 begin
@@ -479,6 +570,8 @@ end;
 
 procedure TQExportHandler.OnBeginExport(Sender: TObject);
 begin
+  PrepareChoiceColumns;
+
   if Assigned(ProgressForm) then
   begin
     PostMessage(ProgressForm.Handle, WM_QEXPORT_PROGRESS, QEP_START, 0);
@@ -505,8 +598,44 @@ begin
   end;
 end;
 
+// Mantis #356 - 2026-11-29: il testo si ricava dal valore del campo e non da
+// Text, perche' lo scrittore XLS richiama l'evento una seconda volta. Il Sender
+// cambia a seconda del formato e non si usa. Un valore che non e' nell'elenco,
+// o senza descrizione, resta com'e'
 procedure TQExportHandler.OnGetExportText(Sender: TObject; ColNo: Integer; var Text: QEString);
+var
+  i: Integer;
+  Field: TField;
+  Properties: TcxCustomEditProperties;
+  ComboItem: TcxImageComboBoxItem;
+  RadioItems: TcxRadioGroupItems;
 begin
+  if not ChoiceColumns.TryGetValue(ColNo, Properties) then
+    Exit;
+
+  Field := QExport.DataSet.Fields[TQExportAccess(QExport).Columns[ColNo].Number];
+
+  if Field.IsNull then
+    Exit;
+
+  if Properties is TcxCustomImageComboBoxProperties then
+  begin
+    ComboItem := TcxImageComboBoxProperties(Properties).FindItemByValue(Field.Value);
+
+    if Assigned(ComboItem) and (ComboItem.Description <> '') then
+      Text := ComboItem.Description;
+  end
+  else
+  begin
+    RadioItems := TcxRadioGroupProperties(Properties).Items;
+
+    for i := 0 to RadioItems.Count - 1 do
+      if SameText(VarToStr(RadioItems[i].Value), Field.AsString) and (RadioItems[i].Caption <> '') then
+      begin
+        Text := RadioItems[i].Caption;
+        Break;
+      end;
+  end;
 end;
 
 procedure TQExportHandler.OnSkippedRecord(Sender: TObject; RecNo: Integer);

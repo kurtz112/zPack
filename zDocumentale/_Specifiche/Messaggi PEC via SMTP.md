@@ -11,7 +11,7 @@ Questa specifica descrive il fornitore PEC standard di zPack, `TzMessaggioSmtpPr
 
 **Come funziona.** Il ponte registra la spedizione nello stato `P` **prima** di chiamare `Invia`, così un invio ripetuto non crea doppioni; il fornitore spedisce e restituisce il Message-ID. Più tardi il ponte chiama `LeggiRicevute` con i Message-ID in attesa: il fornitore scorre la cartella IMAP, riconosce le ricevute PEC, salva ognuna come `.eml` temporaneo e le restituisce; il ponte trasforma i file in versioni `RIC` della catena `OBJ_FILES`, applica gli stati con `OBJ_FILES_MAIL_E_MESSAGGI_RICEVUTA_ADD` (che assorbe i duplicati) e cancella i temporanei. Il fornitore non tocca mai il database.
 
-**Test che coprono quest'area.** Nessuna.
+**Test che coprono quest'area.** `Test.zNet.Tls.Smtp.pas` prova solo la scelta della modalità TLS dalla porta e dal parametro `SMTP_SSL` (`ModalitaTlsSmtp`); l'invio vero non è coperto, perché richiede un server SMTP.
 
 ## ZDOC-PEC-001 Nome e funzionalità
 Il fornitore si registra come `SMTP` e dichiara `Funzionalita = [pecInvia, pecLeggiRicevute]`; non dichiara `pecVerificaConsegna`.
@@ -28,7 +28,7 @@ Utente e password servono sia per SMTP sia per IMAP; l'indirizzo del mittente è
 |---|---|---|
 | `SMTP_HOST` | nessuno | obbligatorio: se vuoto `PEC: parametro SMTP_HOST non configurato` |
 | `SMTP_PORT` | `465` | un valore non numerico vale il predefinito |
-| `SMTP_SSL` | `S` | `S` = cifratura implicita (codice `I` passato a `TzOfficeMailWriter`), ogni altro valore = nessuna cifratura (`N`) |
+| `SMTP_SSL` | `S` | `S` = cifratura scelta dalla porta (`ModalitaTlsSmtp`, `zNet.Tls`): sulla 587 STARTTLS (codice `E`), su ogni altra porta cifratura implicita (codice `I`); `I`, `E`, `R` = modalità scelta a mano su qualunque porta (`R` = STARTTLS obbligatorio); ogni altro valore = nessuna cifratura (`N`) |
 | `SMTP_SSL_VERSIONE` | `TLSv1_2` | passato così com'è |
 | `SMTP_AUTENTICAZIONE` | `LOGIN` | passato così com'è |
 | `IMAP_HOST` | nessuno | obbligatorio: se vuoto `PEC: parametro IMAP_HOST non configurato` |
@@ -42,6 +42,16 @@ Per i parametri sì/no conta solo `S` (maiuscolo o minuscolo); il predefinito va
 - **Dato** una configurazione con `SMTP_HOST` e senza `SMTP_PORT`
 - **Quando** il fornitore invia
 - **Allora** usa la porta 465 con cifratura implicita
+
+### Scenario: porta 587
+- **Dato** una configurazione con `SMTP_PORT = 587` e `SMTP_SSL = S` (o senza `SMTP_SSL`)
+- **Quando** il fornitore invia
+- **Allora** la connessione parte in chiaro e passa al TLS con STARTTLS (`E`); prima il fornitore chiedeva il TLS implicito anche sulla 587, e la connessione falliva perché il server risponde in chiaro
+
+### Scenario: porta 465 o 25
+- **Dato** una configurazione con `SMTP_SSL = S` e porta diversa da 587
+- **Quando** il fornitore invia
+- **Allora** usa la cifratura implicita come prima
 
 ### Scenario: server di posta mancante
 - **Dato** una configurazione senza `IMAP_HOST`

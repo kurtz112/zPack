@@ -8,14 +8,14 @@ unit zFb.Monitor;
 
 // Monitoraggio di un database della libreria dalle tabelle MON$ del server:
 // collegamenti, transazioni, istruzioni, letture e scritture, memoria,
-// tabelle, variabili di contesto, pila delle chiamate, database. In piu' i
+// tabelle, variabili di contesto, pila delle chiamate, database. In più i
 // due comandi di servizio: interruzione di un'istruzione e chiusura di un
 // collegamento.
 //
 // Nasce dalla SQL di zFbExpert.Child.Monitor (fase 6c dell'architettura
 // riusabile) e serve a zFbExpert, poi a GestyTools, Gesty e WT al posto dei
 // loro monitor (package MONITOR di Gesty, wrapper TSP_db_Monitor_Kill_* di
-// WT, MON$ATTACHMENTS a mano in GestyTools). Non ha form: la parte visiva e'
+// WT, MON$ATTACHMENTS a mano in GestyTools). Non ha form: la parte visiva è
 // TzFbMonitorFrame di zFb.MonitorFrame.
 //
 // Le letture di MON$ sono dati di esecuzione, non metadati: stanno qui e non
@@ -24,12 +24,12 @@ unit zFb.Monitor;
 // Ogni lettura apre e chiude una transazione propria: dentro una stessa
 // transazione le tabelle MON$ restituiscono sempre la fotografia scattata alla
 // prima lettura, quindi riusarne una darebbe dati fermi. Il dataset legge
-// tutte le righe prima della conferma (FetchOptions.Mode = fmAll), cosi'
+// tutte le righe prima della conferma (FetchOptions.Mode = fmAll), così
 // resta navigabile anche a transazione chiusa.
 //
 // In Firebird l'interruzione di un'istruzione e la chiusura di un
-// collegamento si esprimono come DELETE sulle tabelle MON$: non e' una
-// cancellazione di righe, e' un comando al server.
+// collegamento si esprimono come DELETE sulle tabelle MON$: non è una
+// cancellazione di righe, è un comando al server.
 
 interface
 
@@ -399,7 +399,7 @@ begin
   FDataSet.Connection := FConnection.Database;
   FDataSet.Transaction := FTransaction;
   // tutte le righe prima della conferma: a transazione chiusa il cursore
-  // del server non c'e' piu'
+  // del server non c'è più
   FDataSet.FetchOptions.Mode := fmAll;
   FDataSet.UpdateOptions.ReadOnly := True;
 end;
@@ -416,7 +416,7 @@ begin
     raise EzFbMonitorRefused.Create('Monitor senza database.');
 
   if not FConnection.Connected then
-    raise EzFbMonitorRefused.Create('Il database non e'' collegato.');
+    raise EzFbMonitorRefused.Create('Il database non è collegato.');
 end;
 
 procedure TzFbMonitor.StartTransaction;
@@ -531,9 +531,9 @@ end;
 procedure TzFbMonitor.CloseAttachment(const AttachmentId: Int64);
 begin
   // chiudere il proprio collegamento lascerebbe la sessione con un
-  // componente collegato a un collegamento che il server ha gia' tolto
+  // componente collegato a un collegamento che il server ha già tolto
   if AttachmentId = CurrentAttachmentId then
-    raise EzFbMonitorRefused.CreateFmt('La connessione %d e'' quella di questa sessione: si chiude scollegando il database.', [AttachmentId]);
+    raise EzFbMonitorRefused.CreateFmt('La connessione %d è quella di questa sessione: si chiude scollegando il database.', [AttachmentId]);
 
   ExecuteServiceCommand('DELETE FROM MON$ATTACHMENTS WHERE MON$ATTACHMENTS.MON$ATTACHMENT_ID = :VALORE', AttachmentId);
 end;

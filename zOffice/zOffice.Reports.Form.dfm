@@ -9,13 +9,13 @@ object zReportsForm: TzReportsForm
   Color = clBtnFace
   Font.Charset = ANSI_CHARSET
   Font.Color = clWindowText
-  Font.Height = -13
+  Font.Height = -12
   Font.Name = 'Segoe UI'
-  Font.Style = [fsBold]
+  Font.Style = []
   Padding.Top = 3
   Position = poScreenCenter
   ShowHint = True
-  TextHeight = 17
+  TextHeight = 15
   object tree: TcxTreeList
     Left = 0
     Top = 35
@@ -27,7 +27,7 @@ object zReportsForm: TzReportsForm
       end>
     Font.Charset = ANSI_CHARSET
     Font.Color = clWindowText
-    Font.Height = -12
+    Font.Height = -11
     Font.Name = 'Segoe UI'
     Font.Style = []
     Images = treeImages

@@ -141,6 +141,15 @@ type
     procedure TabChanging(Sender: TObject; ANewTabIndex: Integer; var Allow: boolean);
     procedure TabChanged(Sender: TObject);
   private
+    // Mantis #367 - 2026-11-27: gruppi a schede delle pagine non attive, nascosti
+    // dal controller perche' le loro linguette non rubino il clic (vedi
+    // AggiornaGruppiNascosti). Per nome: Pack puo' liberare gli elementi.
+    dictGruppiNascosti: TDictionary<string, boolean>;
+    SospendiGruppiNascosti: boolean;
+    procedure AggiornaGruppiNascosti;
+    procedure MostraGruppiNascosti;
+    procedure InternalSaveProps(const SaveDataModule: boolean);
+  private
     function GetSelectedDataSet: TzDiagramDataSet;
     function GetSelectedDataSetName: string;
     procedure SetSelectedDataSetName(const Value: string);
@@ -173,6 +182,28 @@ type
     function FindAutoFitGruppo(Card: TzDbCard; out Segno: Integer): TdxLayoutGroup;
     procedure RiarmaAutoFit(const NuovaAltezzaUtente: boolean);
     function AltezzaDaSalvare(CustomItem: TdxCustomLayoutItem): Integer;
+  private // Controllo delle dimensioni al ridimensionamento (vedi CheckControlDimensions)
+    type
+      // Elemento ridotto dal controllo: la dimensione voluta (utente, file
+      // .layout, dizionario LZ) si rimette quando la finestra torna grande
+      TDimensioneRidotta = record
+        LarghezzaVoluta: Integer;
+        LarghezzaApplicata: Integer; // 0 = larghezza non ridotta
+        AltezzaVoluta: Integer;
+        AltezzaApplicata: Integer; // 0 = altezza non ridotta
+      end;
+  private
+    dictRidotti: TDictionary<string, TDimensioneRidotta>; // chiave: nome dell'elemento
+    function FinestraMisurabile: boolean;
+    function SpazioPerGliAltri: Integer;
+    function GruppoConMisuraPropria(Gruppo: TdxCustomLayoutGroup; const Orizzontale: boolean): boolean;
+    function AreaDelGruppo(CustomItem: TdxCustomLayoutItem; out Area: TRect): boolean;
+    function GruppoAdattatoACard(CustomItem: TdxCustomLayoutItem): boolean;
+    function RiduciDimensione(CustomItem: TdxCustomLayoutItem; const Orizzontale: boolean; const Nuova: Integer): boolean;
+    function RipristinaDimensioniVolute: boolean;
+    function AdattaFigliAlGruppo(Gruppo: TdxCustomLayoutGroup): boolean;
+    function PassaggioControlloDimensioni: boolean;
+    function DimensioneDaSalvare(CustomItem: TdxCustomLayoutItem; const Orizzontale: boolean): Integer;
   protected
     procedure Translated;
     procedure TranslateGroupCaptions;
@@ -344,6 +375,14 @@ const
 //   Memo.Text := LayoutDesignResolutionReport(Config.zSystem.zDataModules, 1920, 1200);
 function LayoutDesignResolutionReport(zDataModules: TzDataModules; const RefWidth, RefHeight: Integer): string;
 
+// Riduzione proporzionale di piu' dimensioni che sommate superano lo spazio
+// disponibile: ognuna diventa Dimensione * Disponibile / Somma, ma non scende
+// sotto il suo minimo e non cresce mai. Se la somma ci sta, o lo spazio
+// disponibile non e' positivo, restituisce le dimensioni com'erano. Con i
+// minimi il totale puo' restare sopra il disponibile: e' voluto, un elemento
+// sotto il minimo non si usa. Funzione pura, usata da CheckControlDimensions.
+function RiduciInProporzione(const Dimensioni, Minimi: TArray<Integer>; const Disponibile: Integer): TArray<Integer>;
+
 implementation
 
 uses
@@ -392,6 +431,10 @@ const
   MIN_VALID_MONITOR_WIDTH = 640;
   MIN_VALID_MONITOR_HEIGHT = 480;
 
+  // Spazio minimo che un elemento a dimensione fissa lascia agli altri del suo
+  // gruppo (CheckControlDimensions). Era scritto due volte in chiaro, una per asse.
+  MIN_SPAZIO_ALTRI = 150;
+
 type
   TdxCustomLayoutItemAccess = class(TdxCustomLayoutItem);
   TdxLayoutControlAccess = class(TdxLayoutControl);
@@ -420,6 +463,9 @@ begin
   dictMenu := TDictionary<string, TdxLayoutGroup>.Create;
   dictDataSetGroups := TDictionary<TdxLayoutGroup, TzDiagramDataSet>.Create;
   dictAutoFit := TDictionary<TzDbCard, TAutoFitDettagli>.Create;
+  dictRidotti := TDictionary<string, TDimensioneRidotta>.Create;
+  dictGruppiNascosti := TDictionary<string, boolean>.Create;
+  SospendiGruppiNascosti := False;
 
   SiFormController.LeaveMethod(Self, 'Create');
 end;
@@ -441,7 +487,9 @@ begin
   // Le card che si nascondono mentre il layout si libera chiamano ancora
   // CardAutoFitHeight: esce per IsDestroying prima di toccare il dizionario
   FreeAndNil(dictAutoFit);
+  FreeAndNil(dictRidotti);
   FreeAndNil(FdxLayoutControl);
+  FreeAndNil(dictGruppiNascosti);
   inherited;
   SiFormController.LeaveMethod('TLayoutController.Destroy');
 end;
@@ -953,6 +1001,8 @@ begin
     dictMenu.Clear;
     dictDataSetGroups.Clear;
     dictAutoFit.Clear; // prima di liberare card e gruppi: le card nascoste non trovano piu' niente da ripristinare
+    dictRidotti.Clear; // gli elementi a cui si riferisce stanno per essere liberati
+    dictGruppiNascosti.Clear; // idem: il layout nuovo parte con i gruppi visibili
 
     dxLayoutControl.BeginUpdate;
     try
@@ -1082,6 +1132,9 @@ begin
           end;
         end;
       end;
+
+    // Mantis #367 - 2026-11-27: ItemIndex e' appena tornato a 0 ovunque
+    AggiornaGruppiNascosti;
   finally
     dxLayoutControl.EndUpdate;
   end;
@@ -1919,6 +1972,14 @@ begin
       begin
         item := LayoutController.dxLayoutControl.AbsoluteItems[i];
         s := item.name;
+
+        // Mantis #367 - 2026-11-27: gli elementi nascosti non hanno ViewInfo
+        if not assigned(item.ViewInfo) then
+        begin
+          StringList.Add(s + ' - senza ViewInfo (nascosto)');
+          Continue;
+        end;
+
         s := s + ' -  UsualWidth:' + item.ViewInfo.UsualWidth.ToString;
         s := s + ' (Width:' + item.ViewInfo.UsualWidth.ToString + ')';
         s := s + ' -  UsualHeight:' + item.ViewInfo.UsualHeight.ToString;
@@ -2006,12 +2067,27 @@ begin
 end;
 
 procedure TLayoutController.SaveProps(const SaveDataModule: boolean = True);
+begin
+  SiFormController.EnterMethod(Self, 'SaveProps');
 
+  // Mantis #367 - 2026-11-27: i gruppi nascosti dal controller tornano visibili
+  // prima di fotografare il layout, altrimenti il loro Visible falso finirebbe
+  // nel dizionario e resterebbero nascosti per sempre
+  MostraGruppiNascosti;
+  try
+    InternalSaveProps(SaveDataModule);
+  finally
+    AggiornaGruppiNascosti;
+  end;
+
+  SiFormController.LeaveMethod(Self, 'SaveProps');
+end;
+
+procedure TLayoutController.InternalSaveProps(const SaveDataModule: boolean);
 var
   zLayout: TzLayout;
   Monitor: TMonitor; // Risoluzione per form 2026-09-22
 begin
-  SiFormController.EnterMethod(Self, 'SaveProps');
   Pack;
   zLayout := GetLayoutProps;
 
@@ -2045,8 +2121,6 @@ begin
 
   if SaveDataModule then
     FormController.zDataModule.SaveToBase(True);
-
-  SiFormController.LeaveMethod(Self, 'SaveProps');
 end;
 
 procedure TzFormController.doAfterCreateComponent(LayoutController: TLayoutController; const DataSetName: String; Component: TComponent);
@@ -2729,6 +2803,12 @@ end;
 
 procedure TLayoutController.OnCustomization(Sender: TObject);
 begin
+  // Mantis #367 - 2026-11-27: nell'editor del layout si vedono tutti i gruppi
+  // com'erano; AggiornaGruppiNascosti non agisce finche' l'editor e' aperto
+  if Sender is TdxLayoutControl then
+    if TdxLayoutControl(Sender).Customization then
+      MostraGruppiNascosti;
+
   if not ctrlKey then // se  esploso durante il design non rovina l'lz
     if Sender is TdxLayoutControl then
       if not TdxLayoutControl(Sender).Customization then
@@ -2754,6 +2834,9 @@ begin
         finally
           Screen.Cursor := crDefault;
         end;
+
+        // Mantis #367 - 2026-11-27: anche quando il salvataggio e' rinviato
+        AggiornaGruppiNascosti;
 
         // operazioni di manutenzione richieste durante la customizzazione:
         // vengono eseguite dopo il rilascio del form di customize
@@ -2916,6 +2999,112 @@ begin
     TreeMenu.SelectedDataSetName := Value;
 end;
 
+// Mantis #367 - 2026-11-27: DevExpress calcola la ViewInfo anche delle pagine
+// non attive di un gruppo a schede, e nel test di posizione del clic il ramo
+// dei gruppi a schede non controlla ActuallyVisible
+// (TdxLayoutGroupViewInfoTabbedSpecific.GetHitTest / GetHitTabIndex). Le
+// linguette di un gruppo a schede annidato in una pagina nascosta occupano
+// quindi coordinate reali e, se la pagina ha indice minore, si prendono il clic
+// destinato alle linguette della pagina visibile: in Risorse "Piani
+// Personalizzati" di Designazioni d'incarico copriva "Allegati" di Contratti
+// Fornitura. Un gruppo non visibile non ha ViewInfo e non entra nel test: qui
+// si nascondono i gruppi a schede raggiungibili solo attraverso una pagina non
+// attiva e si rimostrano quelli della strada attiva. Si toccano solo i gruppi
+// che il controller ha nascosto (dictGruppiNascosti), mai quelli resi non
+// visibili da chi ha disegnato il layout.
+procedure TLayoutController.AggiornaGruppiNascosti;
+
+  procedure Visita(CustomItem: TdxCustomLayoutItem; const Raggiungibile: boolean);
+  var
+    Group: TdxLayoutGroup;
+    Indice: Integer;
+    Pagina: boolean;
+  begin
+    if not(CustomItem is TdxLayoutGroup) then
+      Exit;
+
+    Group := TdxLayoutGroup(CustomItem);
+
+    // Una pagina di un gruppo a schede non si nasconde mai: sposterebbe gli
+    // indici delle linguette del padre
+    Pagina := (Group.Parent is TdxLayoutGroup) and (TdxLayoutGroup(Group.Parent).LayoutDirection = ldTabbed);
+
+    if (Group.LayoutDirection = ldTabbed) and (not Group.TabbedOptions.HideTabs) and (not Pagina) then
+    begin
+      if Raggiungibile then
+      begin
+        if dictGruppiNascosti.ContainsKey(Group.name) then
+        begin
+          dictGruppiNascosti.Remove(Group.name);
+          Group.Visible := True;
+        end;
+      end
+      else
+        if Group.Visible then
+        begin
+          dictGruppiNascosti.AddOrSetValue(Group.name, True);
+          Group.Visible := False;
+        end;
+    end;
+
+    for Indice := 0 to Group.Count - 1 do
+      if Group.LayoutDirection = ldTabbed then
+        Visita(Group.Items[Indice], Raggiungibile and (Indice = Group.ItemIndex))
+      else
+        Visita(Group.Items[Indice], Raggiungibile);
+  end;
+
+begin
+  if IsDestroying or SospendiGruppiNascosti then
+    Exit;
+
+  if not assigned(dxLayoutControl) or not assigned(dictGruppiNascosti) then
+    Exit;
+
+  if dxLayoutControl.Customization then
+    Exit;
+
+  SospendiGruppiNascosti := True; // Visible puo' far ripartire TabChanged
+  dxLayoutControl.BeginUpdate;
+  try
+    Visita(dxLayoutControl.Items, True);
+  finally
+    dxLayoutControl.EndUpdate;
+    SospendiGruppiNascosti := False;
+  end;
+end;
+
+// Mantis #367 - 2026-11-27: rimette visibili tutti i gruppi nascosti da
+// AggiornaGruppiNascosti, prima di salvare il layout, di aprire l'editor del
+// layout o di portare a vista un elemento. Il layout si ricalcola subito
+// (EndUpdate), cosi' chi viene dopo trova la ViewInfo di tutti gli elementi.
+procedure TLayoutController.MostraGruppiNascosti;
+var
+  Nome: string;
+  CustomItem: TdxCustomLayoutItem;
+begin
+  if not assigned(dxLayoutControl) or not assigned(dictGruppiNascosti) then
+    Exit;
+
+  if dictGruppiNascosti.Count = 0 then
+    Exit;
+
+  dxLayoutControl.BeginUpdate;
+  try
+    for Nome in dictGruppiNascosti.Keys do
+    begin
+      CustomItem := dxLayoutControl.FindItem(Nome);
+
+      if assigned(CustomItem) then
+        CustomItem.Visible := True;
+    end;
+
+    dictGruppiNascosti.Clear;
+  finally
+    dxLayoutControl.EndUpdate;
+  end;
+end;
+
 procedure TLayoutController.TabChanging(Sender: TObject; ANewTabIndex: Integer; var Allow: boolean);
 var
   Group: TdxLayoutGroup;
@@ -2952,6 +3141,11 @@ begin
   if Sender is TdxLayoutGroup then
   begin
     Group := TdxLayoutGroup(Sender);
+
+    // Mantis #367 - 2026-11-27: prima dei controlli, cosi' i gruppi a schede
+    // della pagina appena attivata sono gia' visibili quando si aprono i dataset
+    if Group.LayoutDirection = ldTabbed then
+      AggiornaGruppiNascosti;
 
     if Group.LayoutDirection = ldTabbed then
       if not Group.TabbedOptions.HideTabs then
@@ -3010,6 +3204,12 @@ begin
   Group := Nil;
   if dictMenu.TryGetValue(Name, Group) then
   begin
+    // Mantis #367 - 2026-11-27: un gruppo dentro un gruppo a schede nascosto non
+    // ha ViewInfo e MakeVisible lo salterebbe. Si rimostra tutto, si lascia che
+    // DevExpress attivi le linguette della strada, poi si rinasconde il resto.
+    MostraGruppiNascosti;
+    SospendiGruppiNascosti := True;
+    try
     if Group is TdxLayoutGroup then // 16.11.2016 arriva roba del cavolo...
       if Group.Container <> nil then
         if assigned(Group.ViewInfo) then
@@ -3028,6 +3228,10 @@ begin
               end;
             end;
           end;
+    finally
+      SospendiGruppiNascosti := False;
+      AggiornaGruppiNascosti;
+    end;
 
     CreateItemControls(dxLayoutControl.Items);
   end;
@@ -3059,8 +3263,16 @@ begin
   begin
     try
       Expand(dxLayoutItem);
-      dxLayoutItem.MakeVisible;
-      TdxLayoutControlAccess(dxLayoutControl).LeftPos := 0;
+      // Mantis #367 - 2026-11-27: come in MakeVisible(name)
+      MostraGruppiNascosti;
+      SospendiGruppiNascosti := True;
+      try
+        dxLayoutItem.MakeVisible;
+        TdxLayoutControlAccess(dxLayoutControl).LeftPos := 0;
+      finally
+        SospendiGruppiNascosti := False;
+        AggiornaGruppiNascosti;
+      end;
       CreateItemControls(dxLayoutItem);
     except
       // da av, al momento nascondo il messaggio
@@ -3243,6 +3455,10 @@ var
   Monitor: TMonitor;
   RevertedVal: Integer;
 begin
+  // Mantis #367 - 2026-11-27: HasRenderedContent guarda i soli elementi
+  // visibili: con i gruppi nascosti dal controller salterebbe le pagine non
+  // attive che hanno gia' i controlli
+  MostraGruppiNascosti;
   ini := TIniFile.Create(IniFileName);
   try
     try
@@ -3276,10 +3492,12 @@ begin
         // conservare la personalizzazione precedente dell'utente.
         if not(item is TdxLayoutSplitterItem) and HasRenderedContent(item) then
         begin
-          if item.SizeOptions.Width >= MIN_VALID_SIZE then
+          // DimensioneDaSalvare: un elemento ridotto dal controllo delle
+          // dimensioni si salva alla larghezza voluta, non a quella ridotta
+          if DimensioneDaSalvare(item, True) >= MIN_VALID_SIZE then
             if not(item.AlignHorz in [ahClient, ahParentManaged]) then
             begin
-              RevertedVal := TdxCustomLayoutItemAccess(item).ScaleFactor.Revert(item.SizeOptions.Width);
+              RevertedVal := TdxCustomLayoutItemAccess(item).ScaleFactor.Revert(DimensioneDaSalvare(item, True));
               // Mantis #155 - 2026-09-22: soglia per tipo di elemento.
               if IsSizePlausible(item, RevertedVal) then
                 ini.WriteInteger(item.name, 'Width', RevertedVal);
@@ -3300,6 +3518,7 @@ begin
     end;
   finally
     FreeAndNil(ini);
+    AggiornaGruppiNascosti;
   end;
 end;
 
@@ -3522,18 +3741,311 @@ begin
   end;
 end;
 
-procedure TLayoutController.CheckControlDimensions;
+// Adattamento al ridimensionamento 2026-11-27: il controllo gira sia dopo la
+// comparsa della form sia dopo ogni ridimensionamento (AfterResize), quindi
+// puo' trovare la finestra ridotta a icona o non ancora dimensionata. In quei
+// casi l'area dei gruppi e' quasi nulla e ogni elemento verrebbe ridotto al
+// minimo: non si misura niente e si aspetta il ridimensionamento successivo.
+function TLayoutController.FinestraMisurabile: boolean;
+var
+  Finestra: TCustomForm;
+begin
+  result := False;
+
+  if not assigned(dxLayoutControl) then
+    Exit;
+
+  Finestra := GetParentForm(dxLayoutControl);
+  if assigned(Finestra) and (Finestra.WindowState = wsMinimized) then
+    Exit;
+
+  result := (dxLayoutControl.ClientWidth > MIN_SPAZIO_ALTRI) and (dxLayoutControl.ClientHeight > MIN_SPAZIO_ALTRI);
+end;
+
+// Area utile di un gruppo, letta in un posto solo con il controllo sul
+// ViewInfo: durante un ricalcolo il gruppo non ne ha uno e ItemsAreaBounds e'
+// un accesso diretto al campo, cioe' violazione di accesso (R-016). Un'area
+// vuota (gruppo non a video, scheda non attiva) non e' una misura.
+function TLayoutController.AreaDelGruppo(CustomItem: TdxCustomLayoutItem; out Area: TRect): boolean;
+var
+  Gruppo: TdxCustomLayoutGroup;
+begin
+  result := False;
+  Area := TRect.Empty;
+
+  if not(CustomItem is TdxCustomLayoutGroup) then
+    Exit;
+
+  Gruppo := TdxCustomLayoutGroup(CustomItem);
+  if not assigned(Gruppo.ViewInfo) then
+    Exit;
+
+  Area := Gruppo.ViewInfo.ItemsAreaBounds;
+  result := (Area.Width > 0) and (Area.height > 0);
+end;
+
+// MIN_SPAZIO_ALTRI alla densita' dello schermo: SizeOptions e ItemsAreaBounds
+// sono pixel fisici, e a 192 PPI (desktop remoto al 200%) 150 pixel fissi
+// sarebbero la meta' dello spazio voluto.
+function TLayoutController.SpazioPerGliAltri: Integer;
+begin
+  result := MIN_SPAZIO_ALTRI;
+
+  if assigned(dxLayoutControl) and (dxLayoutControl.CurrentPPI > 0) then
+    result := MulDiv(MIN_SPAZIO_ALTRI, dxLayoutControl.CurrentPPI, 96);
+end;
+
+// Correzione 2026-11-27: un gruppo ha una misura propria lungo un asse se e'
+// la radice, se ha una dimensione fissa, o se riempie un padre che ne ha una.
+// Negli altri casi la sua area e' quella dei figli: ridurre un figlio
+// rimpicciolisce l'area, e al controllo successivo il figlio "non lascia
+// spazio" di nuovo. Sul banco di WT la vista GedoComunicazioni perdeva 300
+// pixel a ogni ridimensionamento senza recuperarli. Un gruppo cosi' non e' un
+// limite, e contro di lui non si misura niente.
+function TLayoutController.GruppoConMisuraPropria(Gruppo: TdxCustomLayoutGroup; const Orizzontale: boolean): boolean;
+var
+  Riempie: boolean;
+begin
+  result := False;
+
+  while assigned(Gruppo) do
+  begin
+    if (Gruppo = dxLayoutControl.Items) or not assigned(Gruppo.Parent) then
+      Exit(True);
+
+    if Orizzontale then
+    begin
+      if Gruppo.SizeOptions.Width > 0 then
+        Exit(True);
+      Riempie := Gruppo.AlignHorz = ahClient;
+    end
+    else
+    begin
+      if Gruppo.SizeOptions.height > 0 then
+        Exit(True);
+      Riempie := Gruppo.AlignVert = avClient;
+    end;
+
+    if not Riempie then
+      Exit(False);
+
+    Gruppo := Gruppo.Parent;
+  end;
+end;
+
+function TLayoutController.GruppoAdattatoACard(CustomItem: TdxCustomLayoutItem): boolean;
+// Gruppo la cui altezza e' ora quella di una card visibile (CardAutoFitHeight):
+// l'altezza voluta dall'utente la ricorda gia' dictAutoFit
+var
+  Stato: TAutoFitDettagli;
+begin
+  result := False;
+
+  if assigned(dictAutoFit) then
+    for Stato in dictAutoFit.Values do
+      if Stato.Attivo and not Stato.Sospeso and (Stato.Gruppo = CustomItem) then
+        Exit(True);
+end;
+
+// Riduce una dimensione di un elemento e ricorda quella voluta, cosi' il
+// passaggio successivo la rimette (RipristinaDimensioniVolute) e SaveToIni
+// salva quella (DimensioneDaSalvare). Non aumenta mai. True se ha cambiato.
+function TLayoutController.RiduciDimensione(CustomItem: TdxCustomLayoutItem; const Orizzontale: boolean; const Nuova: Integer): boolean;
+var
+  Attuale: Integer;
+  Chiave: string;
+  Ridotto: TDimensioneRidotta;
+begin
+  if Orizzontale then
+    Attuale := CustomItem.SizeOptions.Width
+  else
+    Attuale := CustomItem.SizeOptions.height;
+
+  if (Nuova <= 0) or (Nuova >= Attuale) then
+    Exit(False);
+
+  Chiave := CustomItem.name;
+
+  // Senza nome non si puo' ritrovare: si riduce e basta, come prima.
+  // Il gruppo adattato a una card ha gia' la sua memoria.
+  if (Chiave <> '') and (Orizzontale or not GruppoAdattatoACard(CustomItem)) then
+  begin
+    if not dictRidotti.TryGetValue(Chiave, Ridotto) then
+      Ridotto := default (TDimensioneRidotta);
+
+    if Orizzontale then
+    begin
+      // Gia' ridotto e non toccato da altri: la voluta resta quella di partenza
+      if (Ridotto.LarghezzaApplicata <= 0) or (Ridotto.LarghezzaApplicata <> Attuale) then
+        Ridotto.LarghezzaVoluta := Attuale;
+      Ridotto.LarghezzaApplicata := Nuova;
+    end
+    else
+    begin
+      if (Ridotto.AltezzaApplicata <= 0) or (Ridotto.AltezzaApplicata <> Attuale) then
+        Ridotto.AltezzaVoluta := Attuale;
+      Ridotto.AltezzaApplicata := Nuova;
+    end;
+
+    dictRidotti.AddOrSetValue(Chiave, Ridotto);
+  end;
+
+  if Orizzontale then
+    CustomItem.SizeOptions.Width := Nuova
+  else
+    CustomItem.SizeOptions.height := Nuova;
+
+  result := True;
+end;
+
+// Rimette agli elementi ridotti la dimensione voluta, prima di rifare il
+// controllo: senza, una finestra rimpicciolita e poi ingrandita lascerebbe i
+// pannelli piccoli per sempre. Se la dimensione non e' piu' quella lasciata
+// dall'ultima riduzione l'ha cambiata qualcun altro (il divisore, il file
+// .layout, il dizionario LZ) e vale quella: non si tocca. La memoria si
+// svuota: la ricostruisce il controllo che segue. True se ha cambiato.
+function TLayoutController.RipristinaDimensioniVolute: boolean;
+var
+  Coppia: TPair<string, TDimensioneRidotta>;
+  item: TdxCustomLayoutItem;
+begin
+  result := False;
+
+  if dictRidotti.Count = 0 then
+    Exit;
+
+  for Coppia in dictRidotti do
+  begin
+    item := dxLayoutControl.FindItem(Coppia.key);
+    if not assigned(item) then
+      Continue;
+
+    if (Coppia.Value.LarghezzaApplicata > 0) and (item.SizeOptions.Width = Coppia.Value.LarghezzaApplicata) then
+    begin
+      item.SizeOptions.Width := Coppia.Value.LarghezzaVoluta;
+      result := True;
+    end;
+
+    if (Coppia.Value.AltezzaApplicata > 0) and (item.SizeOptions.height = Coppia.Value.AltezzaApplicata) then
+      if not GruppoAdattatoACard(item) then
+      begin
+        item.SizeOptions.height := Coppia.Value.AltezzaVoluta;
+        result := True;
+      end;
+  end;
+
+  dictRidotti.Clear;
+end;
+
+// Se i figli a dimensione fissa di un gruppo non ci stanno tutti insieme, si
+// riducono tutti nello stesso rapporto (RiduciInProporzione). Il controllo
+// elemento per elemento non lo vede: tre pannelli da 600 stanno ognuno in un
+// gruppo da 1500, ma insieme no. Se nel gruppo c'e' un elemento che vive
+// dello spazio residuo gli si lascia MIN_SPAZIO_ALTRI. Il gruppo a linguette
+// e' escluso: i suoi figli si sovrappongono, non si sommano. I divisori non
+// entrano nella somma: pochi pixel, assorbiti dal margine. True se ha cambiato.
+function TLayoutController.AdattaFigliAlGruppo(Gruppo: TdxCustomLayoutGroup): boolean;
+var
+  i, Quanti: Integer;
+  Figlio: TdxCustomLayoutItem;
+  Figli: TArray<TdxCustomLayoutItem>;
+  Dimensioni, Minimi, Nuove: TArray<Integer>;
+  Area: TRect;
+  Orizzontale, ConResiduo, Fisso: boolean;
+  Disponibile, Dimensione: Integer;
+begin
+  result := False;
+
+  if not(Gruppo.LayoutDirection in [ldHorizontal, ldVertical]) then
+    Exit;
+  if not AreaDelGruppo(Gruppo, Area) then
+    Exit;
+
+  Orizzontale := Gruppo.LayoutDirection = ldHorizontal;
+
+  // Un gruppo largo quanto i suoi figli non ha uno spazio in cui farli stare
+  if not GruppoConMisuraPropria(Gruppo, Orizzontale) then
+    Exit;
+
+  if Orizzontale then
+    Disponibile := Area.Width
+  else
+    Disponibile := Area.height;
+
+  SetLength(Figli, Gruppo.VisibleCount);
+  SetLength(Dimensioni, Gruppo.VisibleCount);
+  SetLength(Minimi, Gruppo.VisibleCount);
+  Quanti := 0;
+  ConResiduo := False;
+
+  for i := 0 to Gruppo.VisibleCount - 1 do
+  begin
+    Figlio := Gruppo.VisibleItems[i];
+    if Figlio is TdxLayoutSplitterItem then
+      Continue;
+
+    if Orizzontale then
+    begin
+      Fisso := not(Figlio.AlignHorz in [ahClient, ahParentManaged]);
+      Dimensione := Figlio.SizeOptions.Width;
+    end
+    else
+    begin
+      Fisso := not(Figlio.AlignVert in [avClient, avParentManaged]);
+      Dimensione := Figlio.SizeOptions.height;
+    end;
+
+    if not Fisso then
+      ConResiduo := True
+    else
+      if Dimensione > 0 then
+      begin
+        Figli[Quanti] := Figlio;
+        Dimensioni[Quanti] := Dimensione;
+        if Figlio is TdxCustomLayoutGroup then
+          Minimi[Quanti] := MIN_VALID_GROUP_SIZE
+        else
+          Minimi[Quanti] := MIN_VALID_SIZE;
+        Inc(Quanti);
+      end;
+  end;
+
+  // Un solo elemento fisso e' gia' il caso del controllo elemento per elemento
+  if Quanti < 2 then
+    Exit;
+
+  SetLength(Figli, Quanti);
+  SetLength(Dimensioni, Quanti);
+  SetLength(Minimi, Quanti);
+
+  if ConResiduo then
+    Dec(Disponibile, SpazioPerGliAltri);
+
+  Nuove := RiduciInProporzione(Dimensioni, Minimi, Disponibile);
+
+  for i := 0 to Quanti - 1 do
+    if RiduciDimensione(Figli[i], Orizzontale, Nuove[i]) then
+      result := True;
+end;
+
+// Un passaggio del controllo, in un solo BeginUpdate/EndUpdate: un ricalcolo e
+// un ridisegno. Le aree lette sono quelle dell'ultima disposizione calcolata.
+// True se ha scritto almeno una dimensione.
+function TLayoutController.PassaggioControlloDimensioni: boolean;
 var
   i: Integer;
   item: TdxCustomLayoutItem;
-  h, w: Integer;
+  Area: TRect;
 begin
-
-  if not IsContainerReady then
-    Exit;
+  result := False;
 
   dxLayoutControl.BeginUpdate;
   try
+    if RipristinaDimensioniVolute then
+      result := True;
+
+    // 1. Elemento per elemento: nessuno lascia agli altri del suo gruppo meno
+    // di MIN_SPAZIO_ALTRI
     for i := dxLayoutControl.AbsoluteItemCount - 1 downto 0 do
     begin
       item := dxLayoutControl.AbsoluteItems[i];
@@ -3543,36 +4055,90 @@ begin
       if item is TdxLayoutSplitterItem then
         Continue;
 
-      if assigned(item.Parent) then
-      begin
+      // Gruppo padre non ancora disposto o non a video: si salta
+      if not assigned(item.Parent) or not AreaDelGruppo(item.Parent, Area) then
+        Continue;
 
-        if item.SizeOptions.Width > 0 then
-        begin
-          w := 150;
-          // Gruppo padre senza ViewInfo (non ancora disposto): come per l'altezza
-          // si salta, altrimenti violazione di accesso all'apertura (R-016)
-          if assigned(item.Parent.ViewInfo) then
-            if item.Parent.ViewInfo.ItemsAreaBounds.Width - item.SizeOptions.Width < w then
-              item.SizeOptions.Width := Max(MIN_VALID_SIZE, item.Parent.ViewInfo.ItemsAreaBounds.Width - w);
-        end;
+      // Solo contro un padre con una misura propria (GruppoConMisuraPropria)
+      if item.SizeOptions.Width > 0 then
+        if GruppoConMisuraPropria(item.Parent, True) then
+          if Area.Width - item.SizeOptions.Width < SpazioPerGliAltri then
+            if RiduciDimensione(item, True, Max(MIN_VALID_SIZE, Area.Width - SpazioPerGliAltri)) then
+              result := True;
 
-        if item.SizeOptions.height > 0 then
-        begin
-          // SiFormController.LogVerbose('CheckControlDimensions: ' + i.ToString);
-          h := 150;
+      if item.SizeOptions.height > 0 then
+        if GruppoConMisuraPropria(item.Parent, False) then
+          if Area.height - item.SizeOptions.height < SpazioPerGliAltri then
+            if RiduciDimensione(item, False, Max(MIN_VALID_SIZE, Area.height - SpazioPerGliAltri)) then
+              result := True;
+    end;
 
-          if assigned(item.Parent.ViewInfo) then
-            if item.Parent.ViewInfo.ItemsAreaBounds.height - item.SizeOptions.height < h then
-              item.SizeOptions.height := Max(MIN_VALID_SIZE, item.Parent.ViewInfo.ItemsAreaBounds.height - h);
-        end;
-      end;
+    // 2. Tutti insieme: i figli fissi di ogni gruppo, sommati, ci stanno
+    if AdattaFigliAlGruppo(dxLayoutControl.Items) then
+      result := True;
+
+    for i := 0 to dxLayoutControl.AbsoluteItemCount - 1 do
+    begin
+      item := dxLayoutControl.AbsoluteItems[i];
+      if item is TdxCustomLayoutGroup then
+        if AdattaFigliAlGruppo(TdxCustomLayoutGroup(item)) then
+          result := True;
     end;
   finally
     dxLayoutControl.EndUpdate;
   end;
+end;
+
+procedure TLayoutController.CheckControlDimensions;
+// Controllo delle dimensioni, dopo la comparsa della form e dopo ogni
+// ridimensionamento (timer di TzFormController). Ogni passaggio rimette le
+// dimensioni volute e le riduce di quanto serve alla finestra di adesso: cosi'
+// rimpicciolire e poi ingrandire la finestra non lascia traccia.
+begin
+  if IsDestroying or not assigned(dictRidotti) then
+    Exit;
+  if not IsContainerReady then
+    Exit;
+  if dxLayoutControl.Customization then
+    Exit; // editor visuale aperto: non toccare il layout sotto i piedi
+  if not FinestraMisurabile then
+    Exit;
+
+  // Il primo passaggio misura sulle aree di prima: se ha ridotto un gruppo, i
+  // suoi figli sono stati misurati sull'area vecchia. Il secondo riparte dalle
+  // dimensioni volute con le aree ricalcolate e li sistema.
+  if PassaggioControlloDimensioni then
+    if IsContainerReady then
+      PassaggioControlloDimensioni;
 
   // Una correzione di questo controllo non e' il divisore mosso dall'utente
   RiarmaAutoFit(False);
+end;
+
+function TLayoutController.DimensioneDaSalvare(CustomItem: TdxCustomLayoutItem; const Orizzontale: boolean): Integer;
+// Dimensione da scrivere nel file .layout: quella voluta, se l'elemento e'
+// ora ridotto dal controllo delle dimensioni e nessuno l'ha piu' toccato
+var
+  Ridotto: TDimensioneRidotta;
+begin
+  if Orizzontale then
+    result := CustomItem.SizeOptions.Width
+  else
+    result := CustomItem.SizeOptions.height;
+
+  if not assigned(dictRidotti) or (CustomItem.name = '') then
+    Exit;
+  if not dictRidotti.TryGetValue(CustomItem.name, Ridotto) then
+    Exit;
+
+  if Orizzontale then
+  begin
+    if (Ridotto.LarghezzaApplicata > 0) and (Ridotto.LarghezzaApplicata = result) then
+      result := Ridotto.LarghezzaVoluta;
+  end
+  else
+    if (Ridotto.AltezzaApplicata > 0) and (Ridotto.AltezzaApplicata = result) then
+      result := Ridotto.AltezzaVoluta;
 end;
 
 function TLayoutController.FindAutoFitGruppo(Card: TzDbCard; out Segno: Integer): TdxLayoutGroup;
@@ -3778,7 +4344,9 @@ function TLayoutController.AltezzaDaSalvare(CustomItem: TdxCustomLayoutItem): In
 var
   Stato: TAutoFitDettagli;
 begin
-  result := CustomItem.SizeOptions.height;
+  // Senza card adattata: l'altezza voluta, se il controllo delle dimensioni
+  // l'ha ridotta (DimensioneDaSalvare), altrimenti quella che ha
+  result := DimensioneDaSalvare(CustomItem, False);
 
   if assigned(dictAutoFit) then
     for Stato in dictAutoFit.Values do
@@ -3796,12 +4364,21 @@ begin
 end;
 
 procedure TzFormController.AfterResize;
+// Adattamento al ridimensionamento 2026-11-27: riacceso. Era spento da un
+// "if False" per una violazione di accesso, che veniva dalla lettura di
+// ItemsAreaBounds su un gruppo senza ViewInfo (corretta, R-016; ora in
+// AreaDelGruppo). TBaseForm.FormResize arriva anche prima che la form abbia il
+// modulo dati e mentre si distrugge: qui i controlli, cosi' chi chiama non
+// deve farne. Il timer fa da filtro: trascinando il bordo arrivano decine di
+// eventi e il controllo parte una volta sola, 300 ms dopo l'ultimo.
 begin
+  if IsDestroying or not assigned(TimerCheckControlDimensions) or not assigned(FLayoutController) then
+    Exit;
+
   TimerCheckControlDimensions.Enabled := False;
 
-  if False then // AV <====================================
-    if LayoutController.FormController.zDataModule.BuildGUI then
-      TimerCheckControlDimensions.Enabled := True;
+  if assigned(zDataModule) and zDataModule.BuildGUI then
+    TimerCheckControlDimensions.Enabled := True;
 end;
 
 procedure TzFormController.AfterShow;
@@ -3827,7 +4404,40 @@ end;
 procedure TzFormController.TimerCheckControlDimensionsTimer(Sender: TObject);
 begin
   TimerCheckControlDimensions.Enabled := False;
+
+  if IsDestroying or not assigned(FLayoutController) then
+    Exit;
+
   LayoutController.CheckControlDimensions;
+end;
+
+function RiduciInProporzione(const Dimensioni, Minimi: TArray<Integer>; const Disponibile: Integer): TArray<Integer>;
+var
+  i: Integer;
+  Somma: Int64;
+  Minimo: Integer;
+begin
+  result := Copy(Dimensioni);
+
+  Somma := 0;
+  for i := 0 to High(Dimensioni) do
+    if Dimensioni[i] > 0 then
+      Inc(Somma, Dimensioni[i]);
+
+  if (Disponibile <= 0) or (Somma <= Disponibile) then
+    Exit;
+
+  for i := 0 to High(Dimensioni) do
+    if Dimensioni[i] > 0 then
+    begin
+      if i <= High(Minimi) then
+        Minimo := Minimi[i]
+      else
+        Minimo := 0;
+
+      // mai sotto il minimo, mai sopra la dimensione di partenza
+      result[i] := Min(Dimensioni[i], Max(Minimo, Round(Dimensioni[i] * (Disponibile / Somma))));
+    end;
 end;
 
 function LayoutDesignResolutionReport(zDataModules: TzDataModules; const RefWidth, RefHeight: Integer): string;

@@ -180,12 +180,22 @@ I nomi delle proprietà si riconoscono senza distinguere maiuscole e minuscole e
 - **Allora** la collezione annidata è descritta come `{"type": "array", "items": {"type": "object"}}`
 
 ## ZBASE-COL-015 Archivio LZ (`TZipper`)
-L'archivio è uno zip; ogni collezione è un membro `<ClassName>.dfm` o `<ClassName>.json`, oppure col nome passato al posto del nome di classe. In lettura (`LoadCollection`) si cerca prima l'estensione di `DefaultFormat`, poi l'altra, poi il nome senza estensione (vecchi archivi); se non c'è niente la collezione resta com'è. In scrittura (`SaveCollection`), per ciascuno dei due formati, si elimina il membro esistente e lo si riscrive solo se il suo flag è attivo: disattivare un formato fa sparire il suo membro al salvataggio successivo. Poi gli elementi perdono `IsNew`. **Una collezione vuota non viene salvata affatto**: il membro precedente resta nell'archivio (DIV-COL-1). `GetFileNames` elenca i membri `.dfm` e `.json` di una cartella dell'archivio, con o senza percorso. La password, se impostata, cifra i membri aggiunti dopo e serve a leggere quelli cifrati.
+L'archivio è uno zip; ogni collezione è un membro `<ClassName>.dfm` o `<ClassName>.json`, oppure col nome passato al posto del nome di classe. In lettura (`LoadCollection`) si cerca prima l'estensione di `DefaultFormat`, poi l'altra, poi il nome senza estensione (vecchi archivi); se non c'è niente la collezione resta com'è. In scrittura (`SaveCollection`), per ciascuno dei due formati, si elimina il membro esistente e lo si riscrive solo se il suo flag è attivo: disattivare un formato fa sparire il suo membro al salvataggio successivo. Poi gli elementi perdono `IsNew`. **Una collezione vuota si salva se è stata letta da un flusso non vuoto** (`LoadedFromStream`, vero dopo una `LoadFromStream` riuscita): il membro viene riscritto vuoto, così gli elementi eliminati non ricompaiono al caricamento successivo. **Una collezione vuota mai letta non si salva**: potrebbe essere una lettura fallita o mai avvenuta, e riscriverla vuota cancellerebbe il contenuto dell'archivio (era il motivo del controllo del 2016, ora limitato a questo caso; DIV-COL-1 corretta il 2026-11-18, voce R-201). `GetFileNames` elenca i membri `.dfm` e `.json` di una cartella dell'archivio, con o senza percorso. La password, se impostata, cifra i membri aggiunti dopo e serve a leggere quelli cifrati.
 
 ### Scenario: entrambi i membri presenti
 - **Dato** un archivio con `TzDataSets.dfm` e `TzDataSets.json` e `DefaultFormat = pfJSON`
 - **Quando** si chiama `LoadCollection` su `TzDataSets`
 - **Allora** viene letto `TzDataSets.json`
+
+### Scenario: collezione svuotata
+- **Dato** una collezione letta dall'archivio con tre elementi, poi svuotata (anche eliminando l'ultimo elemento con una patch)
+- **Quando** si chiama `SaveCollection`
+- **Allora** il membro viene riscritto vuoto e, al caricamento successivo, gli elementi eliminati non ricompaiono
+
+### Scenario: collezione mai letta
+- **Dato** una collezione creata vuota, mai letta dall'archivio
+- **Quando** si chiama `SaveCollection`
+- **Allora** l'archivio non cambia
 
 ### Scenario: passaggio a JSON
 - **Dato** un archivio con `TzDataSets.dfm` e i flag `WriteDFM = False`, `WriteJSON = True`
@@ -213,7 +223,6 @@ Si decidono nella voce R-201 di `Attivita Rinviate.md`; quelle marcate «dedotta
 
 | Codice | Divergenza | Conseguenza |
 |---|---|---|
-| DIV-COL-1 🟡 (dedotta) | `TZipper.SaveCollection` esce subito se la collezione è vuota (commento «ZZ 23.02.2016 Tentativo di evitare la rottura dell'lz»): il membro vecchio non viene né cancellato né riscritto | Svuotare una collezione (per esempio eliminare l'unica voce, anche con una patch) non arriva mai all'archivio: al caricamento successivo gli elementi eliminati ricompaiono |
 | DIV-COL-2 ✅ risolta il 2026-11-12 (rilascio `OUT/20261111-voci-doppie-nel-dizionario-lz/004`) | Con `IndexEnabled` vero `IndexOf` distingueva le maiuscole, ignorava `StartPos`, `ExcludeIndex` e `UseStartingWith`, e l'indice non seguiva aggiunte, rinomine ed eliminazioni | Lo stesso `IndexOf` cambia contratto a seconda dello stato: con l'indice attivo un nome scritto in modo diverso non si trova, un elemento aggiunto non si trova e `Get` con `CanAppend` può creare un doppione. Oggi l'uso in `zSystem_Init` è innocuo perché i nomi arrivano già maiuscoli e una volta sola |
 | DIV-COL-3 ✅ risolta il 2026-11-12 (rilascio `OUT/20261111-voci-doppie-nel-dizionario-lz/004`) | `NameDuplicates` (`ndAutoRename`, `ndRaiseError`) era pubblica ma `ValidateName` era tutta commentata | Chi imposta `ndRaiseError` crede di essere protetto dai doppioni e non lo è |
 | DIV-COL-4 🟢 (dedotta) | In una collezione ordinata l'elemento aggiunto viene ordinato quando ha ancora il nome vuoto (va in testa); il nome assegnato dopo non lo ricolloca | Dopo `Get` con `CanAppend` o un'aggiunta da patch l'elemento resta in prima posizione fino alla notifica successiva, e può essere salvato in quella posizione: differenze spurie nei file esplosi |

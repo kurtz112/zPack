@@ -538,6 +538,17 @@ var
   Buttons: TMsgDlgButtons;
 
 begin
+  // Modalita' non interattiva: solo registro, niente finestra modale
+  if zMsg.NonInterattivo then
+  begin
+    try
+      LogToSmartInspect;
+      LogException('');
+    except
+    end;
+    Exit;
+  end;
+
   try
     StopWait;
     LogToSmartInspect;

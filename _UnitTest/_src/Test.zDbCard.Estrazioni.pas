@@ -11,6 +11,7 @@ interface
 uses
   System.SysUtils,
   DUnitX.TestFramework,
+  zBaseLib,
   zDbCard,
   zDbCard.Layout;
 
@@ -30,6 +31,49 @@ type
     procedure StartIndexNegativo_ParteDalNomeNudo;
     [Test]
     procedure StartIndexDue_ParteDaSuffissoDue;
+  end;
+
+  // Mantis #294: regola della chiave primaria propria (campo OID di sola lettura)
+  [TestFixture]
+  TTestChiavePropriaOid = class
+  public
+    [Test]
+    procedure ChiavePropria_Vera;
+    [Test]
+    procedure LookupVersoAltraTabella_Falsa;
+    [Test]
+    procedure TabellaDiversaDalDataSet_Falsa;
+    [Test]
+    procedure CampoDiversoDallaChiave_Falsa;
+    [Test]
+    procedure ChiaveComposta_Falsa;
+    [Test]
+    procedure MaiuscoleEMinuscole_Ignorate;
+  end;
+
+  // ZDBCARD-CTL-011: chiave primaria assegnata dal database, sempre di sola
+  // lettura e mai una scelta o un contatore
+  [TestFixture]
+  TTestChiaveAssegnataDalDatabase = class
+  public
+    [Test]
+    procedure ChiaveConGeneratore_Vera;
+    [Test]
+    procedure ChiavePropriaSenzaGeneratore_Vera;
+    [Test]
+    procedure ChiaveDigitataDallUtente_Falsa;
+    [Test]
+    procedure CampoNonChiave_Falsa;
+    [Test]
+    procedure ChiaveComposta_Falsa;
+    [Test]
+    procedure DataSetSenzaChiave_Falsa;
+    [Test]
+    procedure MaiuscoleESpazi_Ignorati;
+    [Test]
+    procedure TipoControllo_ScelteEContatore_DiventanoCampoSemplice;
+    [Test]
+    procedure TipoControllo_AltriTipi_Invariati;
   end;
 
   [TestFixture]
@@ -141,6 +185,99 @@ begin
     end));
 end;
 
+{ TTestChiaveAssegnataDalDatabase }
+
+procedure TTestChiaveAssegnataDalDatabase.ChiaveConGeneratore_Vera;
+begin
+  Assert.IsTrue(IsChiaveAssegnataDalDatabase('ID_AULA', 'ID_AULA', 'GEN_AULE', false));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.ChiavePropriaSenzaGeneratore_Vera;
+begin
+  // Le tabelle a OID non hanno generatore: la chiave la assegna OBJECT_CREATE
+  Assert.IsTrue(IsChiaveAssegnataDalDatabase('ID_SEDE_OPERATIVA', 'ID_SEDE_OPERATIVA', '', true));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.ChiaveDigitataDallUtente_Falsa;
+begin
+  // Codice di una tabella di base: nessun generatore, resta modificabile
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('CODICE', 'CODICE', '', false));
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('CODICE', 'CODICE', '   ', false));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.CampoNonChiave_Falsa;
+begin
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('ID_AULA', 'ID_SEDE', 'GEN_AULE', false));
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('ID_AULA', '', 'GEN_AULE', true));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.ChiaveComposta_Falsa;
+begin
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('ID_CORSO;ANNO', 'ID_CORSO', 'GEN_CORSI', false));
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('ID_CORSO,ANNO', 'ID_CORSO', 'GEN_CORSI', true));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.DataSetSenzaChiave_Falsa;
+begin
+  Assert.IsFalse(IsChiaveAssegnataDalDatabase('', 'ID_AULA', 'GEN_AULE', true));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.MaiuscoleESpazi_Ignorati;
+begin
+  Assert.IsTrue(IsChiaveAssegnataDalDatabase(' id_aula ', 'Id_Aula', 'GEN_AULE', false));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.TipoControllo_ScelteEContatore_DiventanoCampoSemplice;
+begin
+  Assert.AreEqual<TzCtrlType>(ctEdit, TipoControlloChiaveAssegnata(ctLookup));
+  Assert.AreEqual<TzCtrlType>(ctEdit, TipoControlloChiaveAssegnata(ctLookupExt));
+  Assert.AreEqual<TzCtrlType>(ctEdit, TipoControlloChiaveAssegnata(ctLookupHyperLink));
+  Assert.AreEqual<TzCtrlType>(ctEdit, TipoControlloChiaveAssegnata(ctSpin));
+end;
+
+procedure TTestChiaveAssegnataDalDatabase.TipoControllo_AltriTipi_Invariati;
+begin
+  Assert.AreEqual<TzCtrlType>(ctEdit, TipoControlloChiaveAssegnata(ctEdit));
+  Assert.AreEqual<TzCtrlType>(ctMaskEdit, TipoControlloChiaveAssegnata(ctMaskEdit));
+  Assert.AreEqual<TzCtrlType>(ctHyperLink, TipoControlloChiaveAssegnata(ctHyperLink));
+  Assert.AreEqual<TzCtrlType>(ctPickList, TipoControlloChiaveAssegnata(ctPickList));
+  Assert.AreEqual<TzCtrlType>(ctDefault, TipoControlloChiaveAssegnata(ctDefault));
+end;
+
+{ TTestChiavePropriaOid }
+
+procedure TTestChiavePropriaOid.ChiavePropria_Vera;
+begin
+  Assert.IsTrue(IsChiavePropriaOid('OBJECTS', 'AZIENDE_SEDI_OPERATIVE', 'ID_SEDE_OPERATIVA', 'AZIENDE_SEDI_OPERATIVE', 'ID_SEDE_OPERATIVA', 'ID_SEDE_OPERATIVA'));
+end;
+
+procedure TTestChiavePropriaOid.LookupVersoAltraTabella_Falsa;
+begin
+  // un campo che sceglie un record di un'altra tabella resta un campo scelta
+  Assert.IsFalse(IsChiavePropriaOid('ANAGRAFE', 'AZIENDE', 'ID_ANAGRAFICA', 'AZIENDE', 'ID_ANAGRAFICA', 'ID_ANAGRAFICA'));
+end;
+
+procedure TTestChiavePropriaOid.TabellaDiversaDalDataSet_Falsa;
+begin
+  // chiave di una tabella collegata, mostrata da una vista: non e' la chiave del dataset
+  Assert.IsFalse(IsChiavePropriaOid('OBJECTS', 'PROGETTI', 'ID_PROGETTO', 'CORSI', 'ID_CORSO', 'ID_PROGETTO'));
+end;
+
+procedure TTestChiavePropriaOid.CampoDiversoDallaChiave_Falsa;
+begin
+  Assert.IsFalse(IsChiavePropriaOid('OBJECTS', 'CORSI', 'ID_CORSO', 'CORSI', 'ID_CORSO', 'ID_PROGETTO'));
+end;
+
+procedure TTestChiavePropriaOid.ChiaveComposta_Falsa;
+begin
+  Assert.IsFalse(IsChiavePropriaOid('OBJECTS', 'CORSI', 'ID_CORSO', 'CORSI', 'ID_CORSO;ANNO', 'ID_CORSO'));
+end;
+
+procedure TTestChiavePropriaOid.MaiuscoleEMinuscole_Ignorate;
+begin
+  Assert.IsTrue(IsChiavePropriaOid('objects', 'Corsi', 'id_corso', 'CORSI', ' ID_CORSO ', 'Id_Corso'));
+end;
+
 { TTestEstraiCaption }
 
 procedure TTestEstraiCaption.Cifra_SeguitaDaMaiuscola_Spaziata;
@@ -243,6 +380,8 @@ end;
 
 initialization
   TDUnitX.RegisterTestFixture(TTestMakeUniqueName);
+  TDUnitX.RegisterTestFixture(TTestChiavePropriaOid);
+  TDUnitX.RegisterTestFixture(TTestChiaveAssegnataDalDatabase);
   TDUnitX.RegisterTestFixture(TTestEstraiCaption);
   TDUnitX.RegisterTestFixture(TTestDialogWidthModel);
 

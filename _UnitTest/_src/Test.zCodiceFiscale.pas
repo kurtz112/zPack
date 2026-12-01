@@ -56,6 +56,12 @@ type
     [Test]
     procedure Calcola_ApostrofiEAccenti_Ignorati;
     [Test]
+    procedure Calcola_LetteraAccentata_ValeVocaleSenzaAccento;
+    [Test]
+    procedure Valido_Minuscolo_True;
+    [Test]
+    procedure PartitaIva_PrefissoItMinuscolo_Tolto;
+    [Test]
     procedure Calcola_NomeConQuattroConsonanti_PrimaTerzaQuarta;
     [Test]
     procedure Calcola_NomeConTreConsonanti_LePrimeTre;
@@ -219,6 +225,28 @@ begin
   // D'Angelo -> DANGELO -> consonanti DNG; solo le lettere A-Z contano
   Codice := CalcolaCodiceFiscale('D''Angelo', 'Luigi', 'M', EncodeDate(1980, 1, 1), 'H501');
   Assert.AreEqual('DNG', Copy(Codice, 1, 3));
+end;
+
+procedure TTestCodiceFiscaleCasiLimite.Calcola_LetteraAccentata_ValeVocaleSenzaAccento;
+begin
+  // DIV-CF-3: Zoe con la e accentata ha una sola consonante e due vocali, quindi ZOE (prima dava ZOX).
+  // Le lettere accentate sono scritte con il codice (#$00E8 = e grave minuscola, #$00C8 = maiuscola)
+  // perche' un file senza BOM verrebbe letto in ANSI e spezzerebbe il carattere.
+  Assert.AreEqual('ZOE', Copy(CalcolaCodiceFiscale('Zo' + #$00E8, 'Mario', 'M', EncodeDate(1980, 1, 1), 'H501'), 1, 3));
+  // maiuscola e minuscola danno lo stesso risultato
+  Assert.AreEqual('ZOE', Copy(CalcolaCodiceFiscale('ZO' + #$00C8, 'Mario', 'M', EncodeDate(1980, 1, 1), 'H501'), 1, 3));
+end;
+
+procedure TTestCodiceFiscaleCasiLimite.Valido_Minuscolo_True;
+begin
+  // DIV-CF-1: lo stesso codice scritto in minuscolo e' valido
+  Assert.IsTrue(CodiceFiscaleValido(LowerCase(CF_MARIO_ROSSI)));
+end;
+
+procedure TTestCodiceFiscaleCasiLimite.PartitaIva_PrefissoItMinuscolo_Tolto;
+begin
+  // DIV-CF-5
+  Assert.IsTrue(PartitaIvaValida('it01234567897'));
 end;
 
 procedure TTestCodiceFiscaleCasiLimite.Calcola_NomeConQuattroConsonanti_PrimaTerzaQuarta;

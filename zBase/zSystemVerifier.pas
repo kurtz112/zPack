@@ -273,6 +273,8 @@ type
     function ShownColumn(lk: TzLookup; Shape: TzSqlSelectShape): string;
     function MasterFieldKnown(lk: TzLookup; const FieldName: string): Boolean;
     function VerifyLookupDefinitions(const Total: Integer; var Done: Integer): Boolean;
+    // Colonne delle viste che non sono usate da un lookup (quelle dei lookup le guarda VerifyLookupColumns)
+    function VerifyDbViewColumns(const Total: Integer; var Done: Integer): Boolean;
     function VerifyLookupParameters(lk: TzLookup; dsObj: TzDataSet): Boolean;
     function VerifyLookupColumns(lk: TzLookup; dsObj: TzDataSet; Shape: TzSqlSelectShape): Boolean;
     function VerifyLookupPresentation(lk: TzLookup; dsObj: TzDataSet; Shape: TzSqlSelectShape): Boolean;
@@ -1027,7 +1029,15 @@ begin
         var
         val := lk.Mappings.ValueFromIndex[m];
         if (Trim(nme) = '') or (Trim(val) = '') then
+        begin
           if not Emit(vsWarning, vcLookupMappings, lk.Name, 'Mappings', Format('Mapping incompleto alla riga %d: "%s"', [m, lk.Mappings[m]]), lk) then
+            Exit(False);
+        end
+        // Mantis #6430 - 2026-11-17: un uguale in piu' ("CAMPO=ORIGINE=") passava perche'
+        // il valore non e' vuoto, ma il campo di origine diventa "ORIGINE=", che non esiste:
+        // la copia non avviene e nessuno lo vede.
+        else if Pos('=', val) > 0 then
+          if not Emit(vsWarning, vcLookupMappings, lk.Name, 'Mappings', Format('Mapping con un uguale in piu'' alla riga %d: "%s"', [m, lk.Mappings[m]]), lk) then
             Exit(False);
       end;
     end;
@@ -3160,6 +3170,66 @@ begin
   end;
 end;
 
+// (K) Colonne delle viste contro la SELECT del loro dataset. Mantis #6509 -
+// 2026-11-17: Intestatari.ElencoConferimenti aveva colonne che il dataset non ha
+// piu'; ValidateDataset le toglie in silenzio e nessun controllo le segnalava,
+// perche' VerifyLookupColumns guarda solo le viste dei lookup.
+// Una colonna nascosta che il dataset non ha piu' non si vede (ValidateDataset la
+// toglie): come per i lookup si segnalano solo le visibili.  [ERROR]
+function TzSystemVerifier.VerifyDbViewColumns(const Total: Integer; var Done: Integer): Boolean;
+var
+  Index, ColumnIndex: Integer;
+  View: TzDbViewProps;
+  dsObj: TzDataSet;
+  Shape: TzSqlSelectShape;
+  Column: TzSqlSelectColumn;
+  LookupViews: TStringList;
+begin
+  Result := True;
+
+  // le viste dei lookup le controlla gia' VerifyLookupColumns: niente doppioni
+  LookupViews := TStringList.Create;
+  try
+    LookupViews.CaseSensitive := False;
+    LookupViews.Sorted := True;
+    LookupViews.Duplicates := dupIgnore;
+    for Index := 0 to FzSystem.zLookups.Count - 1 do
+      if Trim(FzSystem.zLookups[Index].DbView) <> '' then
+        LookupViews.Add(Trim(FzSystem.zLookups[Index].DbView));
+
+    for Index := 0 to FzSystem.zDbViews.Count - 1 do
+    begin
+      View := FzSystem.zDbViews[Index];
+
+      Inc(Done);
+      if not Progress(Done, Total, 'Colonne della vista: ' + View.Name) then
+        Exit(False);
+
+      if LookupViews.IndexOf(View.Name) >= 0 then
+        Continue;
+
+      if Trim(View.DataSet) = '' then
+        Continue;
+
+      dsObj := FzSystem.zDataSets.get(View.DataSet, False);
+      if (dsObj = nil) or (Trim(dsObj.SQL_Select.Text) = '') then
+        Continue;
+
+      Shape := SelectShapeOf(dsObj);
+      // SELECT non interpretabile per intero: i campi non si sanno, niente falsi allarmi
+      if not Shape.Complete then
+        Continue;
+
+      for ColumnIndex := 0 to View.Columns.Count - 1 do
+        if View.Columns[ColumnIndex].Visible and not Shape.FindColumn(View.Columns[ColumnIndex].Name, Column) then
+          if not Emit(vsError, vcLookupColumnsExist, View.Name, 'Columns', Format('La colonna "%s" della vista "%s" non e'' nella SELECT del dataset "%s": ValidateDataset la toglie e la vista non la mostra', [View.Columns[ColumnIndex].Name, View.Name, dsObj.Name]), View) then
+            Exit(False);
+    end;
+  finally
+    LookupViews.Free;
+  end;
+end;
+
 // (L) Domini di campi vivi che citano un lookup inesistente. A differenza del
 // controllo Lookups non guarda il tipo di controllo e tralascia i campi con
 // Exists = False, che da soli sono centinaia: qui restano quelli da correggere.
@@ -3227,6 +3297,8 @@ begin
     Inc(Result, FzSystem.zLookups.Count);
   if HasLookupDefinitionChecks then
     Inc(Result, FzSystem.zLookups.Count);
+  if FCheckLookupColumnsExist then
+    Inc(Result, FzSystem.zDbViews.Count);
   if FCheckLookupDomainMissing then
     Inc(Result, FzSystem.zDataDictionary.Count);
   if Result = 0 then
@@ -3308,6 +3380,10 @@ begin
 
     if HasLookupDefinitionChecks then
       if not VerifyLookupDefinitions(Total, Done) then
+        Exit(FStats);
+
+    if FCheckLookupColumnsExist then
+      if not VerifyDbViewColumns(Total, Done) then
         Exit(FStats);
 
     if FCheckLookupDomainMissing then

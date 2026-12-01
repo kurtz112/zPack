@@ -732,8 +732,13 @@ begin
     p := PosAlias(SQLString)
   else
     p := AliasPosition;
-  if p + 3 <= Length(SQLString) then
-    if CharInSet(SQLString[p], ['A', 'a']) and CharInSet(SQLString[p + 1], ['S', 's']) and CharInSet(SQLString[p], CharsAfterClause - ['"']) then
+  // zGDA 16.11.2026: con una tabella senza alias PosAlias da' 0 e SQLString[0] fuori dai limiti
+  // solleva "Range check error" nei programmi compilati con il controllo dei limiti attivo (zGDA);
+  // senza alias non c'e' niente da tagliare e si restituisce il testo intero.
+  // zGDA 16.11.2026: la terza condizione guardava SQLString[p] (la A di AS, mai in CharsAfterClause)
+  // invece del carattere dopo AS: l'AS non veniva mai saltato e l'alias usciva come "AS X".
+  if (p > 0) and (p + 3 <= Length(SQLString)) then
+    if CharInSet(SQLString[p], ['A', 'a']) and CharInSet(SQLString[p + 1], ['S', 's']) and CharInSet(SQLString[p + 2], CharsAfterClause - ['"']) then
       Inc(p, 3);
   if p = 0 then
     Result := Trim(SQLString)

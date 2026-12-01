@@ -8,24 +8,24 @@ unit zFb.Script.Splitter;
 
 // Divide il testo di uno script nelle singole istruzioni, come fanno isql e
 // IBExpert. Viene da zFbScript.Divisore (2026-10-03), di cui conserva le
-// regole: e' la base dell'esecutore unico della libreria
+// regole: è la base dell'esecutore unico della libreria
 // (zFb.Script.Executor).
 //
 // Regole:
 //  - un'istruzione finisce al terminatore corrente (all'inizio ";") quando
-//    il terminatore e' fuori da stringhe, identificatori fra virgolette e
+//    il terminatore è fuori da stringhe, identificatori fra virgolette e
 //    commenti;
 //  - SET TERM <nuovo> cambia il terminatore e non diventa un'istruzione:
-//    e' cosi' che i corpi di procedure, trigger ed EXECUTE BLOCK, pieni di
+//    è così che i corpi di procedure, trigger ed EXECUTE BLOCK, pieni di
 //    ";", arrivano interi al server;
 //  - stringhe '...' con l'apice raddoppiato, identificatori "..." con le
 //    virgolette raddoppiate, stringhe alternative q'{...}' di Firebird 3;
 //  - commenti "--" fino a fine riga e "/* ... */"; quelli in testa a
-//    un'istruzione si tolgono, perche' la classificazione guarda la prima
+//    un'istruzione si tolgono, perché la classificazione guarda la prima
 //    parola, quelli interni restano;
-//  - il testo dopo l'ultimo terminatore, se non e' vuoto, e' l'ultima
+//  - il testo dopo l'ultimo terminatore, se non è vuoto, è l'ultima
 //    istruzione: uno script che dimentica il ";" finale non perde la coda;
-//  - il testo di ogni istruzione e' copiato dallo script cosi' com'e',
+//  - il testo di ogni istruzione è copiato dallo script così com'è,
 //    a capo compresi: CRLF resta CRLF.
 
 interface
@@ -37,7 +37,7 @@ type
   TzFbIstruzioneScript = record
     Testo: string;
     // Riga dello script (da 1) in cui comincia il testo dell'istruzione,
-    // commenti iniziali esclusi: e' quella che si indica negli errori.
+    // commenti iniziali esclusi: è quella che si indica negli errori.
     Riga: Integer;
   end;
 
@@ -82,7 +82,7 @@ begin
 end;
 
 // Posizione (da 1) del primo carattere utile dopo spazi e commenti, a
-// partire da Inizio; Length + 1 se non ce n'e'.
+// partire da Inizio; Length + 1 se non ce n'è.
 function SaltaSpaziECommenti(const Testo: string; Inizio: Integer): Integer;
 var
   Lunghezza: Integer;
@@ -172,8 +172,8 @@ var
   end;
 
 begin
-  // SET TERM <nuovo>: il vecchio terminatore e' gia' stato tolto, quello
-  // che resta e' il nuovo (uno o piu' caratteri qualunque)
+  // SET TERM <nuovo>: il vecchio terminatore è già stato tolto, quello
+  // che resta è il nuovo (uno o più caratteri qualunque)
   SetTerm := TRegEx.Create('^SET\s+TERM\s+(\S+)\s*$', [roIgnoreCase, roSingleLine]);
 
   Elenco := TList<TzFbIstruzioneScript>.Create;
@@ -221,7 +221,7 @@ begin
         Continue;
       end;
 
-      // stringa o identificatore fra virgolette: il raddoppio e' un
+      // stringa o identificatore fra virgolette: il raddoppio è un
       // carattere del testo, non la chiusura
       if CharInSet(Testo[Posizione], ['''', '"']) then
       begin
@@ -247,7 +247,7 @@ begin
 
       if (Testo[Posizione] = Terminatore[1]) and (Copy(Testo, Posizione, Length(Terminatore)) = Terminatore) then
       begin
-        // la lunghezza va presa prima: se l'istruzione e' un SET TERM,
+        // la lunghezza va presa prima: se l'istruzione è un SET TERM,
         // ChiudiIstruzione cambia il terminatore, e "SET TERM ; !!"
         // lascerebbe un "!" in testa all'istruzione successiva
         LunghezzaTerminatore := Length(Terminatore);

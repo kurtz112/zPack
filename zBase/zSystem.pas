@@ -1733,6 +1733,7 @@ type
     FTitle: string;
     FColCount: integer;
     FSnapToGrid: boolean;
+    FJustifyRows: boolean;
     FCaptionLayout: TdxCaptionLayout;
     FAutoFitHeight: boolean;
     function GetDataSet_Obj: TzDataSet;
@@ -1775,6 +1776,11 @@ type
     // Ogni slot viene allargato al multiplo di colonna successivo, così i
     // bordi coincidono tra righe diverse.
     property SnapToGrid: boolean read FSnapToGrid write FSnapToGrid default true;
+    // Righe a bordo uniforme: con la griglia attiva, una riga di soli campi
+    // agganciati a colonne che resta piu' corta della griglia si allarga fino
+    // al bordo destro, se e' occupata per almeno due terzi. I campi con
+    // ColSpan fisso non si allargano (vedi TzLayoutMetrics.JustifySpans).
+    property JustifyRows: boolean read FJustifyRows write FJustifyRows default true;
     // Altezza adattata al contenuto: la card sopra una griglia prende l'altezza
     // delle sue righe, senza barra di scorrimento. Nelle form del FormController
     // si adatta il gruppo dei dettagli (vedi TzDbCard.ApplyAutoFitHeight).
@@ -2386,6 +2392,8 @@ type
     FProtocol: TzProtocol;
     FServerName: string;
     FSqlRole: string;
+    FEtichetta: string;
+    FColoreEtichetta: TColor;
     function GetdbPassword: string;
     procedure SetCharacterSet(const Value: string);
     procedure SetClientLibrary(const Value: string);
@@ -2418,6 +2426,17 @@ type
     property CharacterSet: string read FCharacterSet write SetCharacterSet;
     property ClientLibrary: string read FClientLibrary write SetClientLibrary;
     property Params: TStringList read FParams write SetParams;
+    // ZC 30.11.2026: testo e colore facoltativi che la finestra principale
+    // mostra in evidenza (banda sotto i menu, titolo, barra di stato) per
+    // distinguere a colpo d'occhio produzione e prova: vedi la unit
+    // zEtichettaConnessione. Stanno sulla connessione e non nel database,
+    // perche' una copia del database di produzione portata in prova si
+    // porterebbe dietro l'etichetta sbagliata. Vuota = nessuna indicazione,
+    // clNone = colore predefinito. Con i valori predefiniti non si scrivono
+    // nel .Sec, quindi un .Sec senza etichette resta leggibile dagli
+    // eseguibili precedenti.
+    property Etichetta: string read FEtichetta write FEtichetta;
+    property ColoreEtichetta: TColor read FColoreEtichetta write FColoreEtichetta default clNone;
   end;
 
   TzConnections = class(TzCollection<TzConnection>)
@@ -5001,8 +5020,14 @@ begin
 
     if not PickList.IsEmpty then
       if IsEditingProperties then
+      begin
         if not zCtrlType.IsPickList then
           zCtrlType := ctPickList;
+        // zGDA 16.11.2026: le picklist mostrano i testi cosi' come sono scritti, non in maiuscolo
+        // (DefaultCharCase vale per gli altri domini). Solo in modifica: caricando il dizionario
+        // il valore salvato non si tocca.
+        CharCase := ecNormal;
+      end;
   end;
 end;
 
@@ -6187,6 +6212,7 @@ begin
   FTitle := '';
   FColCount := DefaultColCount;
   FSnapToGrid := true;
+  FJustifyRows := true;
   FAutoFitHeight := False;
   FControls := TzControls.Create;
   FLayout := TzLayoutItems.Create(TzLayoutItem, 'Layout', -1, nil);
@@ -6238,6 +6264,7 @@ begin
       Title := Item.Title;
       ColCount := Item.ColCount;
       SnapToGrid := Item.SnapToGrid;
+      JustifyRows := Item.JustifyRows;
       AutoFitHeight := Item.AutoFitHeight;
 
       Flags.Assign(Item.Flags);
@@ -8636,6 +8663,8 @@ begin
   FCharacterSet := 'UTF8';
   FClientLibrary := 'fbclient.dll';
   FParams := TStringList.Create;
+  FEtichetta := '';
+  FColoreEtichetta := clNone;
 end;
 
 destructor TzConnection.Destroy;
@@ -8661,6 +8690,8 @@ begin
       CharacterSet := TzConnection(Source).CharacterSet;
       Params.Text := TzConnection(Source).Params.Text;
       ClientLibrary := TzConnection(Source).ClientLibrary;
+      Etichetta := TzConnection(Source).Etichetta;
+      ColoreEtichetta := TzConnection(Source).ColoreEtichetta;
     finally
       if assigned(Collection) then
         Collection.EndUpdate;

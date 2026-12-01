@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-04
+// Ultima modifica: 2026-11-17
 // ---------------------------------------------------------------------------
 unit Test.zSystemVerifier.Lookup;
 
@@ -59,6 +59,8 @@ type
     procedure EseguiOrdinamento;
     procedure EseguiColonne;
     procedure EseguiChiaveComposta;
+    procedure EseguiMappings;
+    procedure NuovaVistaLibera(const Colonna: string; const Visibile: Boolean);
     procedure ChiavePrimariaComposta;
     procedure SenzaAlternative;
   public
@@ -150,6 +152,26 @@ type
     procedure Colonne_AliasDellaSelect_NonScatta;
     [Test]
     procedure Colonne_RelazioneIgnota_NonScatta;
+
+    // Mantis #6509 - 2026-11-17: viste che nessun lookup usa
+    [Test]
+    procedure ColonneVistaLibera_ColonnaAssente_Errore;
+    [Test]
+    procedure ColonneVistaLibera_ColonnaNascostaAssente_NonScatta;
+    [Test]
+    procedure ColonneVistaLibera_ColonneTutteNellaSelect_NonScatta;
+    [Test]
+    procedure ColonneVistaLibera_SelectNonInterpretabile_NonScatta;
+    [Test]
+    procedure ColonneVistaDiLookup_ColonnaAssente_ContataUnaVolta;
+
+    // Mantis #6430 - 2026-11-17: righe di copia dei lookup
+    [Test]
+    procedure Mappings_UnUgualeInPiu_Avviso;
+    [Test]
+    procedure Mappings_Corretto_NonScatta;
+    [Test]
+    procedure Mappings_ValoreVuoto_Avviso;
 
     [Test]
     procedure ChiaveComposta_SenzaFiltro_Avviso;
@@ -383,6 +405,36 @@ begin
     procedure(Verificatore: TzSystemVerifier)
     begin
       Verificatore.CheckLookupCompositeKey := True;
+    end);
+end;
+
+// Dataset e vista di un modulo che nessun lookup usa, con una colonna in piu'.
+procedure TTestVerificaLookup.NuovaVistaLibera(const Colonna: string; const Visibile: Boolean);
+var
+  Dataset: TzDataSet;
+  Vista: TzDbViewProps;
+  Voce: TzColumn;
+begin
+  Dataset := FSistema.zDataSets.Add;
+  Dataset.Name := 'Assistenti.Elenco';
+  Dataset.TableName := 'ASSISTENTI';
+  Dataset.SQL_Select.Text := 'SELECT ASSISTENTI.ID_ASSISTENTE, ASSISTENTI.NOMINATIVO FROM ASSISTENTI';
+
+  Vista := FSistema.zDbViews.Add;
+  Vista.Name := 'Assistenti.Elenco';
+  Vista.DataSet := 'Assistenti.Elenco';
+  Voce := Vista.Columns.Add;
+  Voce.Name := Colonna;
+  Voce.Visible := Visibile;
+end;
+
+procedure TTestVerificaLookup.EseguiMappings;
+begin
+  Esegui(
+    procedure(Verificatore: TzSystemVerifier)
+    begin
+      Verificatore.CheckLookups := True;
+      Verificatore.LookupMappingsWarning := True;
     end);
 end;
 
@@ -802,6 +854,85 @@ begin
   EseguiColonne;
 
   Assert.AreEqual(0, Quanti(vcLookupColumnsExist), 'i campi non si sanno: niente falsi allarmi');
+end;
+
+// Mantis #6509 - 2026-11-17: Intestatari.ElencoConferimenti non era un lookup e le
+// sue colonne sparite dal dataset non le segnalava nessun controllo
+procedure TTestVerificaLookup.ColonneVistaLibera_ColonnaAssente_Errore;
+begin
+  NuovaVistaLibera('COLONNA_SPARITA', True);
+
+  EseguiColonne;
+
+  Assert.AreEqual(1, Quanti(vcLookupColumnsExist));
+  Assert.IsTrue(GravitaDi(vcLookupColumnsExist) = vsError, 'gravita''');
+end;
+
+procedure TTestVerificaLookup.ColonneVistaLibera_ColonnaNascostaAssente_NonScatta;
+begin
+  NuovaVistaLibera('COLONNA_SPARITA', False);
+
+  EseguiColonne;
+
+  Assert.AreEqual(0, Quanti(vcLookupColumnsExist), 'ValidateDataset la toglie e nessuno la vede');
+end;
+
+procedure TTestVerificaLookup.ColonneVistaLibera_ColonneTutteNellaSelect_NonScatta;
+begin
+  NuovaVistaLibera('NOMINATIVO', True);
+
+  EseguiColonne;
+
+  Assert.AreEqual(0, Quanti(vcLookupColumnsExist));
+end;
+
+procedure TTestVerificaLookup.ColonneVistaLibera_SelectNonInterpretabile_NonScatta;
+begin
+  NuovaVistaLibera('COLONNA_SPARITA', True);
+  FSistema.zDataSets.get('Assistenti.Elenco', False).SQL_Select.Text := 'SELECT * FROM RELAZIONE_NON_NEL_DIZIONARIO';
+
+  EseguiColonne;
+
+  Assert.AreEqual(0, Quanti(vcLookupColumnsExist), 'i campi non si sanno: niente falsi allarmi');
+end;
+
+procedure TTestVerificaLookup.ColonneVistaDiLookup_ColonnaAssente_ContataUnaVolta;
+begin
+  AggiungiColonna('COLONNA_SPARITA');
+
+  EseguiColonne;
+
+  Assert.AreEqual(1, Quanti(vcLookupColumnsExist), 'la vista del lookup la guarda il controllo dei lookup: niente doppioni');
+end;
+
+// Mantis #6430 - 2026-11-17: "COMUNE_SIA=BELFIORE=" passava, il campo di origine
+// diventava "BELFIORE=" e la copia non avveniva
+procedure TTestVerificaLookup.Mappings_UnUgualeInPiu_Avviso;
+begin
+  FLookup.Mappings.Add('COMUNE_SIA=BELFIORE=');
+
+  EseguiMappings;
+
+  Assert.AreEqual(1, Quanti(vcLookupMappings));
+  Assert.IsTrue(GravitaDi(vcLookupMappings) = vsWarning, 'gravita''');
+end;
+
+procedure TTestVerificaLookup.Mappings_Corretto_NonScatta;
+begin
+  FLookup.Mappings.Add('COMUNE_SIA=BELFIORE');
+
+  EseguiMappings;
+
+  Assert.AreEqual(0, Quanti(vcLookupMappings));
+end;
+
+procedure TTestVerificaLookup.Mappings_ValoreVuoto_Avviso;
+begin
+  FLookup.Mappings.Add('COMUNE_SIA=');
+
+  EseguiMappings;
+
+  Assert.AreEqual(1, Quanti(vcLookupMappings), 'il controllo che c''era resta: una sola segnalazione, non due');
 end;
 
 // Mantis #320 - 2026-11-04: 94 righe per 59 assistenti, chiavi ripetute nell'elenco

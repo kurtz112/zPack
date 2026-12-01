@@ -9,10 +9,51 @@ uses
   Vcl.Controls,
   Vcl.ImgList,
   zCollection,
+  cxImageList,
+  dxScreenTip,
   dxBar;
 
 type
   TOwnerType = (otView, otCard, otOther);
+
+  // Suggerimento esteso (ScreenTip DevExpress) di un'azione della barra:
+  // intestazione, descrizione e piede, ciascuno con un'icona facoltativa
+  // indicata per nome del file SVG nella lista unica dx.Immagini (il nome
+  // resta valido quando il catalogo si rigenera, l'indice no). Si salva
+  // nell'LZ solo se ha almeno un testo.
+  TzToolActionScreenTip = class(TPersistent)
+  private
+    FHeader: string;
+    FHeaderImageName: string;
+    FDescription: string;
+    FDescriptionImageName: string;
+    FFooter: string;
+    FFooterImageName: string;
+  public
+    procedure Assign(Source: TPersistent); override;
+
+    // Vero se non c'e' nessun testo: le sole icone non bastano a fare un
+    // suggerimento, e il pulsante resta con il suggerimento semplice (Hint).
+    function IsEmpty: Boolean;
+
+    // Copia testi e icone in Tip. Intestazione vuota = DefaultHeader (di norma
+    // la didascalia dell'azione). Images e' la lista in cui cercare le icone
+    // per nome; nil = nessuna icona. Un nome che non si trova lascia la parte
+    // senza icona e si annota nel registro.
+    procedure ApplyTo(Tip: TdxScreenTip; const DefaultHeader: string; Images: TcxCustomImageList);
+
+    // Posizione di un'icona in Images dal nome del file SVG senza estensione,
+    // come Tdx.IndiceIcona; -1 se il nome e' vuoto, la lista manca o il nome
+    // non c'e'.
+    class function ImageIndexByName(Images: TcxCustomImageList; const ImageName: string): Integer; static;
+  published
+    property Header: string read FHeader write FHeader;
+    property HeaderImageName: string read FHeaderImageName write FHeaderImageName;
+    property Description: string read FDescription write FDescription;
+    property DescriptionImageName: string read FDescriptionImageName write FDescriptionImageName;
+    property Footer: string read FFooter write FFooter;
+    property FooterImageName: string read FFooterImageName write FFooterImageName;
+  end;
 
   TzTBCustomItemProps = class(TPersistent)
   private
@@ -37,8 +78,13 @@ type
     FShowCaption: Boolean;
     FSubMenu: string;
     FFromCode: Boolean;
+    FScreenTip: TzToolActionScreenTip;
     procedure SetPopupProps(const Value: TzTBCustomItemProps);
     procedure SetToolbarProps(const Value: TzTBCustomItemProps);
+    // Nome diverso dal metodo fluente SetScreenTip: un metodo sovraccaricato
+    // non puo' fare da accessore di una proprieta'
+    procedure AssignScreenTip(const Value: TzToolActionScreenTip);
+    function IsScreenTipStored: Boolean;
   public
     constructor Create(Collection: TCollection); override;
     destructor Destroy; override;
@@ -52,6 +98,8 @@ type
     function HideInToolbar: TzToolActionProps;
     function SetShowCaption(const Value: Boolean): TzToolActionProps;
     function SetSubMenu(const Value: string): TzToolActionProps;
+    // Suggerimento esteso da codice: AddAction(X).SetScreenTip('Titolo', 'Testo')
+    function SetScreenTip(const Header, Description: string; const Footer: string = ''): TzToolActionProps;
 
     // True per le azioni introdotte da codice (AddAction) e non ancora
     // presenti su LZ. NON published: non viene serializzata né copiata da
@@ -66,6 +114,8 @@ type
     // Nome del sottomenu della barra in cui finisce l'azione; vuoto = pulsante
     // diretto sulla barra. Le azioni con lo stesso nome condividono il sottomenu.
     property SubMenu: string read FSubMenu write FSubMenu;
+    // Suggerimento esteso del pulsante; vuoto = il solo Hint dell'azione
+    property ScreenTip: TzToolActionScreenTip read FScreenTip write AssignScreenTip stored IsScreenTipStored;
   end;
 
   TzToolActionsProps = class(TzCollection<TzToolActionProps>)
@@ -95,10 +145,13 @@ type
     FSubMenu: string;
     FToolbarProps: TzTBCustomItemProps;
     FVolatile: Boolean;
+    FScreenTip: TzToolActionScreenTip;
     procedure SetAction(const Value: TCustomAction);
     procedure SetCustomImagelist(const Value: TCustomImagelist);
     procedure SetPopupProps(const Value: TzTBCustomItemProps);
     procedure SetToolbarProps(const Value: TzTBCustomItemProps);
+    procedure SetScreenTip(const Value: TzToolActionScreenTip);
+    function IsScreenTipStored: Boolean;
   protected
     function GetImageList: TCustomImagelist;
   public
@@ -126,11 +179,16 @@ type
     property ToolbarProps: TzTBCustomItemProps read FToolbarProps write SetToolbarProps;
     property ShowCaption: Boolean read FShowCaption write FShowCaption;
     property SubMenu: string read FSubMenu write FSubMenu;
+    property ScreenTip: TzToolActionScreenTip read FScreenTip write SetScreenTip stored IsScreenTipStored;
   end;
 
   TzToolActions = class(TzCollection<TzToolAction>)
   private
     FSavedOnChange: TNotifyEvent;
+    // Contenitore dei suggerimenti estesi dei pulsanti, creato al primo che
+    // serve. Senza proprietario: lo libera il distruttore dell'elenco, e i
+    // pulsanti che lo usano azzerano da se' il riferimento (FreeNotification).
+    FScreenTips: TdxScreenTipRepository;
     FRebuilding: Boolean;
     // DIV-TLA-3: livelli di ricostruzione annidati; chiude solo l'ultima EndRebuild
     FRebuildLivelli: Integer;
@@ -138,6 +196,7 @@ type
     Buttons: TList<TdxBarButton>;
     SubItems: TList<TdxBarSubItem>;
     procedure ClearSubItems;
+    procedure ClearScreenTips;
   protected
     function GetOwner: TPersistent; override;
   public
@@ -153,6 +212,11 @@ type
     function Add(Action: TCustomAction; ImageList: TCustomImagelist; const Volatile: Boolean = false): TzToolAction; overload;
     procedure RemoveNotification(AComponent: TComponent);
     procedure CreateButtons(Bar: TdxBar; popup: TdxBarPopupMenu; OwnerType: TOwnerType);
+    // Crea il suggerimento esteso della voce nel contenitore dell'elenco e lo
+    // restituisce; nil se la voce non ha azione o il suggerimento e' vuoto.
+    // Images: lista in cui cercare le icone per nome (CreateButtons passa
+    // dx.Immagini).
+    function CreateScreenTip(ToolAction: TzToolAction; Images: TcxCustomImageList): TdxScreenTip;
     function Exists(const Name: string): Boolean;
     function FindByAction(Action: TCustomAction): TzToolAction;
 
@@ -190,7 +254,9 @@ uses
   System.SysUtils,
   System.Rtti,
   Vcl.Dialogs,
+  Vcl.Menus,
   zMsg,
+  zDX,
   zSystem,
   zDxBarHelper,
   zDbViewDlg,
@@ -221,6 +287,7 @@ begin
   FShowCaption := True;
   FPopupProps := TzTBCustomItemProps.Create;
   FToolbarProps := TzTBCustomItemProps.Create;
+  FScreenTip := TzToolActionScreenTip.Create;
   FVolatile := false;
 end;
 
@@ -247,6 +314,7 @@ end;
 
 destructor TzToolActions.Destroy;
 begin
+  FreeAndNil(FScreenTips);
   FreeAndNil(SubItems);
   FreeAndNil(Buttons);
   inherited;
@@ -265,6 +333,31 @@ begin
     SubItems.Delete(i);
     FreeAndNil(SubItem);
   end;
+end;
+
+procedure TzToolActions.ClearScreenTips;
+begin
+  // Dopo ClearButtons: i pulsanti nuovi ricevono suggerimenti nuovi, e un
+  // pulsante ancora vivo che puntava a uno vecchio lo perde da se'.
+  if Assigned(FScreenTips) then
+    FScreenTips.Items.Clear;
+end;
+
+function TzToolActions.CreateScreenTip(ToolAction: TzToolAction; Images: TcxCustomImageList): TdxScreenTip;
+begin
+  Result := nil;
+
+  if not Assigned(ToolAction) or not Assigned(ToolAction.Action) then
+    Exit;
+
+  if ToolAction.ScreenTip.IsEmpty then
+    Exit;
+
+  if not Assigned(FScreenTips) then
+    FScreenTips := TdxScreenTipRepository.Create(nil);
+
+  Result := FScreenTips.Items.Add;
+  ToolAction.ScreenTip.ApplyTo(Result, StripHotkey(ToolAction.Action.Caption), Images);
 end;
 
 class function TzToolActions.ActionExistsInBar(Bar: TdxBar; Action: TCustomAction): Boolean;
@@ -357,6 +450,7 @@ begin
 
   ClearSubItems;
   TzDxBarHelper.ClearButtons(Buttons);
+  ClearScreenTips;
 
   /// //////////////////////////////////////////
   ///
@@ -381,6 +475,10 @@ begin
       begin
         btn := TzDxBarHelper.CreateBarButton(FOwner, BarManager, ToolAction.Action, ToolAction.GetImageList, ToolAction.ShowCaption);
         Buttons.Add(btn);
+
+        // dx.Immagini si chiede solo se serve: dx crea il modulo al primo uso
+        if not ToolAction.ScreenTip.IsEmpty then
+          btn.ScreenTip := CreateScreenTip(ToolAction, dx.Immagini);
 
         /// //////////////////////////////////////////////////////////////////////////
         AddToolbar := Assigned(Bar);
@@ -485,6 +583,7 @@ destructor TzToolAction.Destroy;
 begin
   FreeAndNil(FPopupProps);
   FreeAndNil(FToolbarProps);
+  FreeAndNil(FScreenTip);
   inherited;
 end;
 
@@ -515,6 +614,7 @@ begin
     FToolbarProps.Assign(Item.ToolbarProps);
     FPosition := Item.Position;
     FSubMenu := Item.SubMenu;
+    FScreenTip.Assign(Item.ScreenTip);
   end
   else
     inherited Assign(Source);
@@ -531,6 +631,11 @@ begin
 
   if Action.Hint <> '' then
     Result := Result + ' — ' + Action.Hint;
+
+  // Il testo del suggerimento esteso, quando c'e', dice all'assistente a cosa
+  // serve l'azione meglio della sola didascalia
+  if Trim(ScreenTip.Description) <> '' then
+    Result := Result + ' (suggerimento: ' + Trim(ScreenTip.Description) + ')';
 
   // Suffisso di visibilità: presente solo se il filtro esclude uno dei due contesti
   if not ToolbarProps.VisibleInView then
@@ -632,6 +737,96 @@ begin
   Changed(false);
 end;
 
+procedure TzToolAction.SetScreenTip(const Value: TzToolActionScreenTip);
+begin
+  // Copia il contenuto, come per PopupProps e ToolbarProps
+  FScreenTip.Assign(Value);
+  Changed(false);
+end;
+
+function TzToolAction.IsScreenTipStored: Boolean;
+begin
+  Result := not FScreenTip.IsEmpty;
+end;
+
+{ TzToolActionScreenTip }
+
+procedure TzToolActionScreenTip.Assign(Source: TPersistent);
+var
+  Origine: TzToolActionScreenTip;
+begin
+  if Source is TzToolActionScreenTip then
+  begin
+    Origine := TzToolActionScreenTip(Source);
+    FHeader := Origine.Header;
+    FHeaderImageName := Origine.HeaderImageName;
+    FDescription := Origine.Description;
+    FDescriptionImageName := Origine.DescriptionImageName;
+    FFooter := Origine.Footer;
+    FFooterImageName := Origine.FooterImageName;
+  end
+  else
+    inherited Assign(Source);
+end;
+
+function TzToolActionScreenTip.IsEmpty: Boolean;
+begin
+  Result := (Trim(FHeader) = '') and (Trim(FDescription) = '') and (Trim(FFooter) = '');
+end;
+
+class function TzToolActionScreenTip.ImageIndexByName(Images: TcxCustomImageList; const ImageName: string): Integer;
+var
+  Posizione: Integer;
+  Nome: string;
+begin
+  Result := -1;
+  Nome := Trim(ImageName);
+  if (Nome = '') or not Assigned(Images) then
+    Exit;
+
+  // Stesso confronto di Tdx.IndiceIcona, ma sulla lista ricevuta: cosi' la
+  // ricerca si prova senza creare il modulo dx
+  for Posizione := 0 to Images.Count - 1 do
+    if SameText(ChangeFileExt(Images.GetSourceFileName(Posizione), ''), Nome) then
+      Exit(Posizione);
+end;
+
+procedure TzToolActionScreenTip.ApplyTo(Tip: TdxScreenTip; const DefaultHeader: string; Images: TcxCustomImageList);
+
+  procedure ApplicaIcona(Parte: TdxScreenTipBand; const ImageName: string);
+  var
+    Indice: Integer;
+  begin
+    if Trim(ImageName) = '' then
+      Exit;
+
+    Indice := ImageIndexByName(Images, ImageName);
+    if Indice >= 0 then
+      Images.GetImage(Indice, Parte.Glyph)
+    else
+      // Un nome sbagliato nell'LZ non deve bloccare la barra: la parte resta
+      // senza icona e il registro dice quale nome manca
+      siMain.LogWarning('ScreenTip: icona "%s" non trovata', [ImageName]);
+  end;
+
+var
+  Intestazione: string;
+begin
+  Assert(Assigned(Tip));
+
+  Intestazione := Trim(FHeader);
+  if Intestazione = '' then
+    Intestazione := DefaultHeader;
+
+  Tip.Header.Text := Intestazione;
+  Tip.Description.Text := FDescription;
+  Tip.Footer.Text := FFooter;
+
+  ApplicaIcona(Tip.Header, FHeaderImageName);
+  ApplicaIcona(Tip.Description, FDescriptionImageName);
+  ApplicaIcona(Tip.Footer, FFooterImageName);
+end;
+
 { TzTBCustomItemProps }
 
 procedure TzTBCustomItemProps.Assign(Source: TPersistent);
@@ -671,6 +866,7 @@ begin
     FSubMenu := Item.SubMenu;
     FPopupProps.Assign(Item.PopupProps);
     FToolbarProps.Assign(Item.ToolbarProps);
+    FScreenTip.Assign(Item.ScreenTip);
   end
   else
     inherited Assign(Source);
@@ -684,14 +880,35 @@ begin
   FShowCaption := True;
   FPopupProps := TzTBCustomItemProps.Create;
   FToolbarProps := TzTBCustomItemProps.Create;
+  FScreenTip := TzToolActionScreenTip.Create;
 end;
 
-// DIV-TLA-1: i due oggetti creati dal costruttore si liberano qui
+// DIV-TLA-1: gli oggetti creati dal costruttore si liberano qui
 destructor TzToolActionProps.Destroy;
 begin
   FreeAndNil(FPopupProps);
   FreeAndNil(FToolbarProps);
+  FreeAndNil(FScreenTip);
   inherited;
+end;
+
+procedure TzToolActionProps.AssignScreenTip(const Value: TzToolActionScreenTip);
+begin
+  FScreenTip.Assign(Value);
+end;
+
+function TzToolActionProps.IsScreenTipStored: Boolean;
+begin
+  // Le voci senza suggerimento restano nell'LZ come prima
+  Result := not FScreenTip.IsEmpty;
+end;
+
+function TzToolActionProps.SetScreenTip(const Header, Description: string; const Footer: string = ''): TzToolActionProps;
+begin
+  FScreenTip.Header := Header;
+  FScreenTip.Description := Description;
+  FScreenTip.Footer := Footer;
+  Result := Self;
 end;
 
 // DIV-TLA-1: si copia il contenuto, come fa TzToolAction, invece del puntatore
@@ -1071,6 +1288,7 @@ begin
         ToolAction.ToolbarProps := ActionProps.ToolbarProps;
         ToolAction.ShowCaption := ActionProps.ShowCaption;
         ToolAction.SubMenu := ActionProps.SubMenu;
+        ToolAction.ScreenTip := ActionProps.ScreenTip;
       end;
     end;
   finally

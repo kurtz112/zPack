@@ -5,6 +5,7 @@ interface
 uses
   System.SysUtils,
   System.Classes,
+  System.Generics.Collections,
   Data.DB,
   zCollection,
   zBaseLib,
@@ -128,6 +129,122 @@ type
     constructor Create(Collection: TCollection); override;
     procedure Assign(Source: TPersistent); override;
     property OwnerName: string read FOwnerName write FOwnerName;
+  end;
+
+  // ZC 26.11.2026: un permesso del database, cioe' una riga di
+  // RDB$USER_PRIVILEGES letta da META.OBJECT_PRIVILEGES (dalla 3.0.0). Serve
+  // al confronto delle strutture e al Grant Manager di zFbExpert.
+  // Non e' una voce di collezione (TzCollectionItem): sul master WT i
+  // permessi sono circa 43.000, non hanno un nome proprio e non entrano nel
+  // modello salvato su file, quindi bastano oggetti semplici.
+  // I codici sono quelli di Firebird:
+  // * ObjectType (RDB$OBJECT_TYPE): 0 tabella o vista, 5 procedura,
+  //   7 eccezione, 9 dominio, 11 insieme di caratteri, 13 ruolo,
+  //   14 generatore, 15 funzione, 17 collazione, 18 package;
+  // * GranteeType (RDB$USER_TYPE): 1 vista, 2 trigger, 5 procedura, 8 utente
+  //   (anche PUBLIC), 13 ruolo, 15 funzione, 18 package;
+  // * Privilege: S I U D R (SELECT, INSERT, UPDATE, DELETE, REFERENCES),
+  //   X (EXECUTE), G (USAGE), M (appartenenza a un ruolo);
+  // * GrantOption: 0 nessuna, 1 WITH GRANT OPTION, 2 WITH ADMIN OPTION.
+  TzmdPrivilege = class
+  public
+    ObjectName: string;
+    ObjectType: integer;
+    // colonna, solo per UPDATE e REFERENCES concessi su alcune colonne
+    FieldName: string;
+    Grantee: string;
+    GranteeType: integer;
+    Grantor: string;
+    Privilege: string;
+    GrantOption: integer;
+    procedure Assign(Source: TzmdPrivilege);
+    function Clone: TzmdPrivilege;
+    // Chiave del permesso senza opzione di concessione e senza concedente:
+    // due righe con la stessa chiave sono lo stesso permesso. Il confronto
+    // dell'opzione si fa a parte (un GRANT la aggiunge, un REVOKE GRANT
+    // OPTION FOR la toglie senza togliere il permesso).
+    function Key: string;
+  end;
+
+  // ZC 26.11.2026: elenco dei permessi di un database, con la ricerca per
+  // chiave. Loaded dice se sono stati letti: TzFbSession li legge solo
+  // quando servono (EnsurePrivileges), non a ogni apertura.
+  TzmdPrivileges = class(TObjectList<TzmdPrivilege>)
+  private
+    FLoaded: boolean;
+    FIndex: TDictionary<string, TzmdPrivilege>;
+    FIndexDirty: boolean;
+    procedure RebuildIndex;
+  protected
+    procedure Notify(const Item: TzmdPrivilege; Action: System.Generics.Collections.TCollectionNotification); override;
+  public
+    constructor Create;
+    destructor Destroy; override;
+    function AddPrivilege(const ObjectName: string; const ObjectType: integer; const FieldName, Grantee: string; const GranteeType: integer; const Privilege: string;
+      const GrantOption: integer; const Grantor: string = ''): TzmdPrivilege;
+    // Permesso con quella chiave; se la stessa chiave compare piu' volte
+    // (stesso permesso dato da concedenti diversi) restituisce quello con
+    // l'opzione di concessione piu' alta. nil se non c'e'.
+    function Find(const Key: string): TzmdPrivilege;
+    // Copia indipendente di Source (oggetti nuovi), Loaded compreso
+    procedure AssignFrom(Source: TzmdPrivileges);
+    procedure ClearAll;
+    property Loaded: boolean read FLoaded write FLoaded;
+  end;
+
+  // ZC 26.11.2026: una dipendenza fra due oggetti del database, cioe' una
+  // riga di RDB$DEPENDENCIES letta da META.DEPENDENCIES (dalla 3.1.0). Serve
+  // al confronto delle strutture di zFbExpert, che svuota gli oggetti che
+  // dipendono da quelli da modificare e li rimette in fondo allo script.
+  // Oggetto semplice come TzmdPrivilege: sul master Gesty le righe sono
+  // circa 60.000 e non entrano nel modello salvato su file.
+  // I tipi sono quelli di Firebird (costanti dt*). Per un campo calcolato
+  // (dtComputedField) DependentName e' la tabella e DependentFieldName la
+  // colonna. FieldName e' la colonna o il parametro usato, PackageName il
+  // package della routine usata.
+  TzmdObjectDependency = class
+  public const
+    dtTable = 0;
+    dtView = 1;
+    dtTrigger = 2;
+    dtComputedField = 3;
+    dtValidation = 4;
+    dtProcedure = 5;
+    dtExpressionIndex = 6;
+    dtException = 7;
+    dtUser = 8;
+    dtDomain = 9;
+    dtIndex = 10;
+    dtGenerator = 14;
+    dtFunction = 15;
+    dtCollation = 17;
+    dtPackageHeader = 18;
+    dtPackageBody = 19;
+  public
+    DependentName: string;
+    DependentType: integer;
+    DependentFieldName: string;
+    DependedOnName: string;
+    DependedOnType: integer;
+    FieldName: string;
+    PackageName: string;
+    procedure Assign(Source: TzmdObjectDependency);
+    function Clone: TzmdObjectDependency;
+  end;
+
+  // ZC 26.11.2026: dipendenze di un database. Loaded dice se sono state
+  // lette: TzFbSession le legge solo quando servono (EnsureDependencies).
+  TzmdObjectDependencies = class(TObjectList<TzmdObjectDependency>)
+  private
+    FLoaded: boolean;
+  public
+    constructor Create;
+    function AddDependency(const DependentName: string; const DependentType: integer; const DependentFieldName, DependedOnName: string;
+      const DependedOnType: integer; const FieldName, PackageName: string): TzmdObjectDependency;
+    // Copia indipendente di Source (oggetti nuovi), Loaded compreso
+    procedure AssignFrom(Source: TzmdObjectDependencies);
+    procedure ClearAll;
+    property Loaded: boolean read FLoaded write FLoaded;
   end;
 
   TzmdDomain = class(TzMetadataItem)
@@ -590,6 +707,8 @@ type
     FViews: TzCollection<TzmdView>;
     FExceptions: TzCollection<TzmdException>;
     FRoles: TzCollection<TzmdRole>;
+    FPrivileges: TzmdPrivileges;
+    FObjectDependencies: TzmdObjectDependencies;
     procedure SetDataDictionary(const Value: TzCollection<TzmdDataDictionaryItem>);
     procedure SetDomains(const Value: TzCollection<TzmdDomain>);
     procedure SetFunctions(const Value: TzCollection<TzmdFunction>);
@@ -608,6 +727,15 @@ type
     destructor Destroy; override;
     procedure Clear;
     function IsEmpty: boolean;
+    // ZC 27.11.2026: scambia con Other il contenuto delle collezioni (domini,
+    // generatori, funzioni, procedure, tabelle, viste, trigger, package,
+    // picklist, lookup, dizionario dati, eccezioni e ruoli) senza copiarle:
+    // scambia gli oggetti collezione. Serve a zFb.Session, che legge il
+    // modello completo in un thread su un TzMetadata a parte e lo porta nel
+    // modello della sessione, il cui oggetto resta lo stesso per chi lo tiene.
+    // Permessi e dipendenze non si scambiano: si leggono su richiesta nel
+    // modello della sessione. Loaded non cambia.
+    procedure ExchangeContent(Other: TzMetadata);
   public
     function FieldOrParamExists(const TableName: string; const FieldName: string): boolean;
     function GetLookup(const RelationName, RelationField: string): string;
@@ -639,6 +767,17 @@ type
     // package META 3.0.0. Clear le svuota insieme al resto.
     property Exceptions: TzCollection<TzmdException> read FExceptions;
     property Roles: TzCollection<TzmdRole> read FRoles;
+    // ZC 26.11.2026: permessi (compare e Grant Manager di zFbExpert).
+    // Pubblici e non pubblicati come Exceptions: il modello salvato su file
+    // da Gesty e WT non cambia. FillFirebirdMetadata non li riempie: li legge
+    // FillFirebirdPrivileges di zMetadata.Loader, che richiede META 3.0.0.
+    // Clear li svuota insieme al resto.
+    property Privileges: TzmdPrivileges read FPrivileges;
+    // ZC 26.11.2026: dipendenze fra oggetti (confronto di zFbExpert).
+    // Pubbliche e non pubblicate come Privileges: il modello salvato su file
+    // non cambia. Le legge FillFirebirdDependencies di zMetadata.Loader, che
+    // richiede META 3.1.0. Clear le svuota insieme al resto.
+    property ObjectDependencies: TzmdObjectDependencies read FObjectDependencies;
   published
     property Domains: TzCollection<TzmdDomain> read FDomains write SetDomains;
     property Generators: TzCollection<TzmdGenerator> read FGenerators write SetGenerators;
@@ -791,6 +930,184 @@ begin
 
   if Source is TzmdRole then
     FOwnerName := TzmdRole(Source).OwnerName;
+end;
+
+// TzmdPrivilege (ZC 26.11.2026)
+
+procedure TzmdPrivilege.Assign(Source: TzmdPrivilege);
+begin
+  ObjectName := Source.ObjectName;
+  ObjectType := Source.ObjectType;
+  FieldName := Source.FieldName;
+  Grantee := Source.Grantee;
+  GranteeType := Source.GranteeType;
+  Grantor := Source.Grantor;
+  Privilege := Source.Privilege;
+  GrantOption := Source.GrantOption;
+end;
+
+function TzmdPrivilege.Clone: TzmdPrivilege;
+begin
+  result := TzmdPrivilege.Create;
+  result.Assign(Self);
+end;
+
+function TzmdPrivilege.Key: string;
+begin
+  // i nomi restano come sono: fra virgolette Firebird distingue maiuscole e
+  // minuscole, e META.OBJECT_PRIVILEGES li restituisce gia' senza spazi
+  result := IntToStr(ObjectType) + #9 + ObjectName + #9 + FieldName + #9 + IntToStr(GranteeType) + #9 + Grantee + #9 + Privilege;
+end;
+
+// TzmdPrivileges (ZC 26.11.2026)
+
+constructor TzmdPrivileges.Create;
+begin
+  inherited Create(true);
+  FIndex := TDictionary<string, TzmdPrivilege>.Create;
+  FIndexDirty := true;
+  FLoaded := false;
+end;
+
+destructor TzmdPrivileges.Destroy;
+begin
+  // l'indice va liberato dopo gli oggetti: Notify lo segna come da rifare
+  inherited;
+  FreeAndNil(FIndex);
+end;
+
+procedure TzmdPrivileges.Notify(const Item: TzmdPrivilege; Action: System.Generics.Collections.TCollectionNotification);
+begin
+  FIndexDirty := true;
+  inherited;
+end;
+
+function TzmdPrivileges.AddPrivilege(const ObjectName: string; const ObjectType: integer; const FieldName, Grantee: string; const GranteeType: integer;
+  const Privilege: string; const GrantOption: integer; const Grantor: string): TzmdPrivilege;
+begin
+  result := TzmdPrivilege.Create;
+  result.ObjectName := ObjectName;
+  result.ObjectType := ObjectType;
+  result.FieldName := FieldName;
+  result.Grantee := Grantee;
+  result.GranteeType := GranteeType;
+  result.Privilege := Privilege;
+  result.GrantOption := GrantOption;
+  result.Grantor := Grantor;
+  Add(result);
+end;
+
+procedure TzmdPrivileges.RebuildIndex;
+var
+  Item: TzmdPrivilege;
+  Existing: TzmdPrivilege;
+begin
+  FIndex.Clear;
+
+  for Item in Self do
+    if not FIndex.TryGetValue(Item.Key, Existing) then
+      FIndex.Add(Item.Key, Item)
+    else
+      if Item.GrantOption > Existing.GrantOption then
+        FIndex[Item.Key] := Item;
+
+  FIndexDirty := false;
+end;
+
+function TzmdPrivileges.Find(const Key: string): TzmdPrivilege;
+begin
+  if FIndexDirty then
+    RebuildIndex;
+
+  if not FIndex.TryGetValue(Key, result) then
+    result := nil;
+end;
+
+procedure TzmdPrivileges.AssignFrom(Source: TzmdPrivileges);
+var
+  Item: TzmdPrivilege;
+begin
+  Clear;
+
+  if not Assigned(Source) then
+    Exit;
+
+  Capacity := Source.Count;
+
+  for Item in Source do
+    Add(Item.Clone);
+
+  FLoaded := Source.Loaded;
+end;
+
+procedure TzmdPrivileges.ClearAll;
+begin
+  Clear;
+  FLoaded := false;
+end;
+
+// TzmdObjectDependency (ZC 26.11.2026)
+
+procedure TzmdObjectDependency.Assign(Source: TzmdObjectDependency);
+begin
+  DependentName := Source.DependentName;
+  DependentType := Source.DependentType;
+  DependentFieldName := Source.DependentFieldName;
+  DependedOnName := Source.DependedOnName;
+  DependedOnType := Source.DependedOnType;
+  FieldName := Source.FieldName;
+  PackageName := Source.PackageName;
+end;
+
+function TzmdObjectDependency.Clone: TzmdObjectDependency;
+begin
+  result := TzmdObjectDependency.Create;
+  result.Assign(Self);
+end;
+
+// TzmdObjectDependencies (ZC 26.11.2026)
+
+constructor TzmdObjectDependencies.Create;
+begin
+  inherited Create(true);
+  FLoaded := false;
+end;
+
+function TzmdObjectDependencies.AddDependency(const DependentName: string; const DependentType: integer; const DependentFieldName, DependedOnName: string;
+  const DependedOnType: integer; const FieldName, PackageName: string): TzmdObjectDependency;
+begin
+  result := TzmdObjectDependency.Create;
+  result.DependentName := DependentName;
+  result.DependentType := DependentType;
+  result.DependentFieldName := DependentFieldName;
+  result.DependedOnName := DependedOnName;
+  result.DependedOnType := DependedOnType;
+  result.FieldName := FieldName;
+  result.PackageName := PackageName;
+  Add(result);
+end;
+
+procedure TzmdObjectDependencies.AssignFrom(Source: TzmdObjectDependencies);
+var
+  Item: TzmdObjectDependency;
+begin
+  Clear;
+
+  if not Assigned(Source) then
+    Exit;
+
+  Capacity := Source.Count;
+
+  for Item in Source do
+    Add(Item.Clone);
+
+  FLoaded := Source.Loaded;
+end;
+
+procedure TzmdObjectDependencies.ClearAll;
+begin
+  Clear;
+  FLoaded := false;
 end;
 
 constructor TzmdDomain.Create(Collection: TCollection);
@@ -1453,6 +1770,9 @@ begin
   // ZC 13.11.2026: eccezioni e ruoli, senza immagine propria
   FExceptions := TzCollection<TzmdException>.Create(TzmdException, 'Exceptions', -1, nil, false);
   FRoles := TzCollection<TzmdRole>.Create(TzmdRole, 'Roles', -1, nil, false);
+  // ZC 26.11.2026
+  FPrivileges := TzmdPrivileges.Create;
+  FObjectDependencies := TzmdObjectDependencies.Create;
 end;
 
 destructor TzMetadata.Destroy;
@@ -1470,6 +1790,9 @@ begin
   FreeAndNil(FDataDictionary);
   FreeAndNil(FExceptions);
   FreeAndNil(FRoles);
+  // ZC 26.11.2026
+  FreeAndNil(FPrivileges);
+  FreeAndNil(FObjectDependencies);
   inherited;
 end;
 
@@ -1608,6 +1931,39 @@ begin
   // ZC 13.11.2026
   Exceptions.Clear;
   Roles.Clear;
+  // ZC 26.11.2026
+  Privileges.ClearAll;
+  ObjectDependencies.ClearAll;
+end;
+
+// ZC 27.11.2026: vedi la dichiarazione
+procedure TzMetadata.ExchangeContent(Other: TzMetadata);
+
+  procedure Exchange(var Mine, Theirs: TObject);
+  var
+    Temporaneo: TObject;
+  begin
+    Temporaneo := Mine;
+    Mine := Theirs;
+    Theirs := Temporaneo;
+  end;
+
+begin
+  Assert(Assigned(Other));
+
+  Exchange(TObject(FDomains), TObject(Other.FDomains));
+  Exchange(TObject(FGenerators), TObject(Other.FGenerators));
+  Exchange(TObject(FFunctions), TObject(Other.FFunctions));
+  Exchange(TObject(FProcedures), TObject(Other.FProcedures));
+  Exchange(TObject(FTables), TObject(Other.FTables));
+  Exchange(TObject(FViews), TObject(Other.FViews));
+  Exchange(TObject(FTriggers), TObject(Other.FTriggers));
+  Exchange(TObject(FPackages), TObject(Other.FPackages));
+  Exchange(TObject(FPickLists), TObject(Other.FPickLists));
+  Exchange(TObject(FLookups), TObject(Other.FLookups));
+  Exchange(TObject(FDataDictionary), TObject(Other.FDataDictionary));
+  Exchange(TObject(FExceptions), TObject(Other.FExceptions));
+  Exchange(TObject(FRoles), TObject(Other.FRoles));
 end;
 
 function TzMetadata.GetCheckConstraint(const ConstraintName: string): TzmdCheckConstraint;

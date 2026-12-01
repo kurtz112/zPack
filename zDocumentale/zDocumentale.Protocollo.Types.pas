@@ -20,7 +20,9 @@ type
   TzProtocolloDirezione = (pdEntrata, pdUscita, pdInterno);
 
   TzProtocolloFunzionalita = (pfProtocollaUscita, pfImportaEntrata, pfRicerca,
-    pfScaricaAllegati, pfAnnulla, pfAggiungiAllegato, pfPrenotaNumero, pfInviaPec);
+    pfScaricaAllegati, pfAnnulla, pfAggiungiAllegato, pfPrenotaNumero, pfInviaPec,
+    // ZC 28.11.2026: il fornitore spedisce anche la mail ordinaria (casella non PEC) di una registrazione
+    pfInviaMail);
   TzProtocolloFunzionalitaSet = set of TzProtocolloFunzionalita;
 
   TzProtocolloSoggetto = record
@@ -76,6 +78,60 @@ type
     InAttesaDiNumero: Boolean;      // Faber "Protocolla Dopo"
     procedure Clear;
     function Estremi: string;       // '1234/2026 del 15/07/2026'
+  end;
+
+  // Cosa accompagna la PEC spedita dal fornitore di protocollo (InviaPec).
+  // psNessuna: principale e, se non si chiede il solo principale, allegati;
+  // psCompleta: segnatura di interoperabilita' del protocollo;
+  // psConfigurata: i dati di segnatura indicati nella configurazione del protocollo.
+  TzProtocolloSegnatura = (psNessuna, psCompleta, psConfigurata);
+
+  // Richiesta di spedizione PEC di una registrazione gia' presente nel protocollo.
+  // La PEC spedisce SEMPRE il file principale registrato: non si puo' spedire un
+  // allegato da solo (limite del servizio di Maggioli).
+  TzProtocolloInvioPec = record
+    Mittente: string;
+    Destinatari: TArray<string>;
+    DestinatariCopia: TArray<string>;
+    Oggetto: string;
+    Testo: string;
+    SoloPrincipale: Boolean;
+    Segnatura: TzProtocolloSegnatura;
+    procedure Clear;
+  end;
+
+  // ZC 28.11.2026: richiesta di spedizione della MAIL ORDINARIA di una registrazione gia' presente nel
+  // protocollo (InviaMail). Ha gli stessi dati della PEC (mittente, destinatari, oggetto, testo, solo il
+  // principale, segnatura): cambia la casella mittente, che e' una casella ordinaria. Il fornitore la
+  // dichiara con pfInviaMail; l'esito e' quello della PEC (TzProtocolloEsitoInvio) e per la mail non
+  // esistono ricevute: VerificaInvio vale solo per la PEC.
+  TzProtocolloInvioMail = TzProtocolloInvioPec;
+
+  TzProtocolloEsitoInvio = record
+    Ok: Boolean;
+    // identificativo del messaggio spedito; se non Ok, vuoto
+    IdMessaggio: string;
+    Messaggio: string;
+    procedure Clear;
+  end;
+
+  // Una ricevuta PEC vista dal protocollo: solo l'estremo, non il file.
+  TzProtocolloRicevutaInvio = record
+    IdRicevuta: Int64;
+    Data: TDateTime;
+    Destinatario: string;
+  end;
+
+  // Esito della verifica di invio di una registrazione. Con piu' invii della
+  // stessa registrazione le ricevute si mescolano: vanno distinte per data.
+  TzProtocolloEsitoVerificaInvio = record
+    // casella da cui e' partito l'ultimo invio; vuota = registrazione mai spedita
+    Casella: string;
+    Accettazioni: TArray<TzProtocolloRicevutaInvio>;
+    Consegne: TArray<TzProtocolloRicevutaInvio>;
+    MancateConsegne: TArray<TzProtocolloRicevutaInvio>;
+    procedure Clear;
+    function Inviato: Boolean;
   end;
 
   // Documento trovato in un archivio di protocollo esterno (IMPORT in entrata).
@@ -148,6 +204,32 @@ end;
 procedure TzProtocolloDocumento.Clear;
 begin
   Self := Default(TzProtocolloDocumento);
+end;
+
+{ TzProtocolloInvioPec }
+
+procedure TzProtocolloInvioPec.Clear;
+begin
+  Self := Default(TzProtocolloInvioPec);
+end;
+
+{ TzProtocolloEsitoInvio }
+
+procedure TzProtocolloEsitoInvio.Clear;
+begin
+  Self := Default(TzProtocolloEsitoInvio);
+end;
+
+{ TzProtocolloEsitoVerificaInvio }
+
+procedure TzProtocolloEsitoVerificaInvio.Clear;
+begin
+  Self := Default(TzProtocolloEsitoVerificaInvio);
+end;
+
+function TzProtocolloEsitoVerificaInvio.Inviato: Boolean;
+begin
+  result := Casella <> '';
 end;
 
 { TzProtocolloDocumentoTrovato }

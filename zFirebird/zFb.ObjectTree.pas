@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-14
+// Ultima modifica: 2026-11-17
 // ---------------------------------------------------------------------------
 unit zFb.ObjectTree;
 
@@ -26,13 +26,22 @@ unit zFb.ObjectTree;
 // Doppio clic, Invio o la voce "Apri l'oggetto" del menu su un oggetto
 // chiedono all'ospite di aprirne l'editor (IzFbHost.OpenObject, trovato con
 // HostOf); su un database non collegato il doppio clic chiama
-// OnDatabaseOpen, perche' collegarsi (password, package META) e' compito
-// dell'ospite. La ricerca filtra i nomi che contengono il testo scritto,
-// dopo una breve pausa di digitazione, e apre le categorie che hanno
-// risultati.
+// OnDatabaseOpen, perché collegarsi (password, package META) è compito
+// dell'ospite.
+//
+// Albero su TcxTreeList con il find panel di DevExpress (dal 2026-11-16,
+// rilascio 034, richiesta dell'utente "il tree: attiva la ricerca con il
+// findpanel"; prima era un TcxTreeView con una casella di ricerca sopra, che
+// rifaceva l'albero a ogni ricerca). Il find panel sta sempre in cima, in
+// forma compatta, e filtra: restano i nodi il cui nome contiene il testo,
+// con i nodi che li contengono, e il testo trovato è evidenziato. Le
+// categorie e le cartelle che contengono risultati si aprono, e si richiudono
+// quando la ricerca si svuota; il conteggio fra parentesi delle categorie
+// conta i nodi rimasti (ApplySearchResults). L'albero non si rifà più a
+// ogni ricerca: il filtro lavora sui nodi già caricati.
 //
 // Eccezioni e ruoli (dal 2026-11-13) compaiono solo quando la sessione li ha
-// nel modello, cioe' con il package META 3.0.0
+// nel modello, cioè con il package META 3.0.0
 // (TzFbSession.ExceptionsAndRolesAvailable): con la 2.0 le due categorie non
 // ci sono, invece di comparire vuote. Gli indici non hanno una categoria: su
 // un database grande sarebbero migliaia di nodi, e si aprono dalla scheda
@@ -41,43 +50,64 @@ unit zFb.ObjectTree;
 // Set di caratteri, collazioni e utenti (dal 2026-11-13) compaiono anch'essi
 // solo con META 3.0.0: i primi due dagli elenchi della sessione
 // (TzFbSession.CharacterSets, Collations), gli utenti da SEC$USERS, letti a
-// ogni Refresh con zFb.Security perche' non stanno nel modello. Se il
-// collegamento non puo' leggere SEC$USERS la categoria Utenti non compare.
+// ogni Refresh con zFb.Security perché non stanno nel modello. Se il
+// collegamento non può leggere SEC$USERS la categoria Utenti non compare.
+//
+// Trigger di database (dal 2026-11-16, rilascio 034, richiesta dell'utente
+// "stai elencando anche i trigger del db?"): i trigger di database (ON
+// CONNECT, ON TRANSACTION ...) e i trigger DDL, che non hanno una tabella,
+// stanno nella categoria "Trigger di database" e non fra i trigger di
+// tabella. Il tipo si riconosce da RDB$TRIGGER_TYPE con zFb.TriggerTypes, non
+// con TzmdTrigger.IsDbTrigger di zBase, che non riconosce i trigger DDL con
+// istruzioni specifiche.
 //
 // L'albero non si aggiorna da solo: l'ospite chiama Refresh quando collega,
-// scollega o ricarica i metadati, perche' e' lui a sapere quando succede.
-// Refresh rimette la scelta sul nodo che era scelto prima, se c'e' ancora.
+// scollega o ricarica i metadati, perché è lui a sapere quando succede.
+// Refresh rimette la scelta sul nodo che era scelto prima, se c'è ancora, e
+// riapre le categorie che erano aperte.
 //
 // Cartelle del registro (dal 2026-11-14, solo con SessionManager): i database
 // stanno sotto le loro cartelle (zFb.Registry), ogni cartella con la sua
 // icona e il suo colore, che vale anche per i database e le cartelle che
 // contiene se non ne hanno uno proprio. Le cartelle vengono prima dei
 // database e sono in ordine di nome; i database restano nell'ordine del
-// registro. Lo stato aperto o chiuso di una cartella si scrive nel registro.
+// registro. Lo stato aperto o chiuso di una cartella si scrive nel registro
+// (non quando la apre la ricerca).
 //
 // Trascinamento:
 //  - dentro l'albero, una cartella o un database su una cartella (o su un
 //    database, che vale come la sua cartella, o sullo spazio vuoto, che vale
-//    come radice) li sposta li'; l'albero cambia il registro e chiama
-//    OnRegistryChanged, perche' salvarlo e' compito dell'ospite;
-//  - da Esplora risorse, uno o piu' file sull'albero chiamano OnFilesDropped
+//    come radice) li sposta lì; l'albero cambia il registro e chiama
+//    OnRegistryChanged, perché salvarlo è compito dell'ospite. Lo
+//    spostamento dei nodi che il TcxTreeList farebbe da sé è spento
+//    (TreeMoveTo): l'albero si rifà dal registro alla fine del trascinamento;
+//  - da Esplora risorse, uno o più file sull'albero chiamano OnFilesDropped
 //    con i nomi e la cartella del punto di rilascio: registrare i database
-//    (finestra, controlli, salvataggio) e' compito dell'ospite. I file
-//    arrivano con WM_DROPFILES alla finestra interna del TcxTreeView, che li
-//    accetta da quando ha la sua maniglia.
+//    (finestra, controlli, salvataggio) è compito dell'ospite. I file
+//    arrivano con WM_DROPFILES alla finestra del TcxTreeList (che non ha una
+//    finestra interna come il TcxTreeView), presa da TreeWindowProc; la
+//    finestra accetta i file da quando ha la sua maniglia.
 //
-// Il trascinamento interno parte alla pressione del tasto (CheckDragStart,
-// rifatto il 2026-11-14: la versione precedente aspettava i movimenti del
-// mouse, che il TreeView nativo consuma nel suo ciclo, e non partiva mai).
+// Il trascinamento interno parte alla pressione del tasto (TreeMouseDown)
+// con BeginDrag(False, soglia), come nella versione su TcxTreeView del
+// 2026-11-14, e non con DragMode = dmAutomatic: così parte solo da cartelle
+// e database, e un clic senza movimento resta un clic.
 //
 // Icona delle cartelle (dal 2026-11-14): il percorso di un file (.ico, .png,
 // .svg, .bmp, .exe, .dll) o, come prima, il nome di un svg di dx.Immagini.
 // L'immagine di un file si aggiunge una volta sola alla lista unica
 // dx.Immagini (FolderImageIndex), invece di creare una lista nuova.
 //
-// Nodo scelto (dal 2026-11-14): testo e sfondo presi dallo skin
-// (DrawSkinSelection), perche' i colori che il TreeView nativo usa da solo
-// davano, con certi skin scuri, testo nero su blu scuro.
+// Nodo scelto: con il TcxTreeList i colori della selezione sono quelli dello
+// skin senza disegno proprio; il colore delle cartelle non si applica al
+// nodo scelto, dove potrebbe non leggersi. Con l'albero senza fuoco (un
+// editor aperto dall'albero) il colore "inattivo" dello skin, provato sul
+// banco, è uguale allo sfondo e il nodo scelto non si vedeva più: anche
+// senza fuoco si usano i colori della selezione dello skin
+// (UpdateInactiveStyle, rifatto a ogni cambio di fuoco perché lo skin si
+// può cambiare mentre il programma è aperto). Righe tutte dello stesso
+// colore, come un albero, senza le righe alternate che lo skin darebbe. DrawSkinSelection resta per i
+// TcxTreeView (la finestra di scelta della cartella di zFbExpert).
 
 interface
 
@@ -88,11 +118,12 @@ uses
   System.Classes,
   System.Generics.Collections,
   Vcl.Controls,
-  Vcl.ComCtrls,
   Vcl.ExtCtrls,
   Vcl.Menus,
   Vcl.Graphics,
-  cxButtonEdit,
+  cxStyles,
+  cxCustomData,
+  cxTL,
   cxTreeView,
   zMetadata,
   zFb.Registry,
@@ -103,7 +134,7 @@ type
   TzFbObjectTreeNodeKind = (otnDatabase, otnCategory, otnObject, otnFolder);
 
   // Cosa rappresenta un nodo. Le informazioni stanno in un elenco
-  // dell'albero, non nel nodo: il TTreeNode conserva solo il puntatore.
+  // dell'albero, non nel nodo: il nodo conserva solo il puntatore.
   TzFbObjectTreeNodeInfo = class
   public
     Kind: TzFbObjectTreeNodeKind;
@@ -113,6 +144,9 @@ type
     ObjectName: string;
     // cartella del nodo di cartella; per gli altri nodi nil
     Folder: TzFbDatabaseFolder;
+    // nome della categoria senza il conteggio ("Tabelle"); vuoto per gli
+    // altri nodi
+    Caption: string;
   end;
 
   TzFbObjectTreeDatabaseEvent = procedure(Sender: TObject; Registration: TzFbDatabaseRegistration) of object;
@@ -125,67 +159,94 @@ type
   private
     FSessionManager: TzFbSessionManager;
     FSession: TzFbSession;
-    FSearch: TcxButtonEdit;
-    FTree: TcxTreeView;
+    FTree: TcxTreeList;
+    FColumn: TcxTreeListColumn;
+    // finestra del TcxTreeList prima di TreeWindowProc
+    FTreeWindowProc: TWndMethod;
+    // risultati della ricerca applicati fuori dall'evento del TcxTreeList,
+    // che arriva mentre il controllo sta ancora aggiornando i nodi
     FSearchTimer: TTimer;
     FMenu: TPopupMenu;
     FMenuOpen: TMenuItem;
     FMenuRefresh: TMenuItem;
     FNodeInfos: TObjectList<TzFbObjectTreeNodeInfo>;
+    // nodi aperti dalla ricerca, da richiudere quando la ricerca si svuota
+    FSearchExpanded: TList<TcxTreeListNode>;
+    // stili del colore delle cartelle, uno per colore
+    FStyles: TcxStyleRepository;
+    FColorStyles: TDictionary<Integer, TcxStyle>;
+    // nodo scelto con l'albero senza fuoco (UpdateInactiveStyle)
+    FInactiveStyle: TcxStyle;
     FOnDatabaseOpen: TzFbObjectTreeDatabaseEvent;
     FOnChange: TNotifyEvent;
     FOnFilesDropped: TzFbObjectTreeFilesEvent;
     FOnRegistryChanged: TNotifyEvent;
-    // finestra interna che accetta i file di Esplora risorse: cambia se la
-    // maniglia viene ricreata
+    // finestra che accetta i file di Esplora risorse: cambia se la maniglia
+    // viene ricreata
     FDropHandle: HWND;
-    // durante Refresh l'apertura dei nodi non va scritta nel registro
+    // durante Refresh e la ricerca l'apertura dei nodi non va scritta nel
+    // registro
     FFilling: Boolean;
-    // nodo trascinato dentro l'albero: quello premuto, non Selected
-    FDragNode: TTreeNode;
+    // nodo trascinato dentro l'albero: quello premuto
+    FDragNode: TcxTreeListNode;
+    // il trascinamento ha cambiato il registro: l'albero si rifà alla fine
+    FDragMoved: Boolean;
 
     procedure SetSessionManager(const Value: TzFbSessionManager);
     procedure SetSession(const Value: TzFbSession);
+    function GetSearchText: string;
+    procedure SetSearchText(const Value: string);
 
     function NodeImage(Kind: TzFbObjectTreeNodeKind; Element: TMetadataElement): Integer;
-    function AddNode(Parent: TTreeNode; const Text: string; Kind: TzFbObjectTreeNodeKind; Registration: TzFbDatabaseRegistration; Session: TzFbSession;
-      Element: TMetadataElement; const ObjectName: string): TTreeNode;
-    procedure FillObjectNodes(ParentNode: TTreeNode; Session: TzFbSession);
-    procedure FillRegistryNodes(ParentNode: TTreeNode; Folder: TzFbDatabaseFolder);
-    procedure AddDatabaseNode(ParentNode: TTreeNode; Registration: TzFbDatabaseRegistration);
-    function GetFilter: string;
+    function NodeInfo(Node: TcxTreeListNode): TzFbObjectTreeNodeInfo;
+    function AddNode(Parent: TcxTreeListNode; const Text: string; Kind: TzFbObjectTreeNodeKind; Registration: TzFbDatabaseRegistration;
+      Session: TzFbSession; Element: TMetadataElement; const ObjectName: string): TcxTreeListNode;
+    procedure FillObjectNodes(ParentNode: TcxTreeListNode; Session: TzFbSession);
+    procedure FillRegistryNodes(ParentNode: TcxTreeListNode; Folder: TzFbDatabaseFolder);
+    procedure AddDatabaseNode(ParentNode: TcxTreeListNode; Registration: TzFbDatabaseRegistration);
     function GetMenu: TPopupMenu;
+    procedure ApplySearchResults;
+    function CategoryKey(Info: TzFbObjectTreeNodeInfo): string;
 
     // cartella del nodo: la cartella stessa, quella del database per un nodo
     // di database o dei suoi oggetti, nil per la radice
-    function FolderOfNode(Node: TTreeNode): TzFbDatabaseFolder;
-    function NodeAt(X, Y: Integer): TTreeNode;
-    function NodeColor(Node: TTreeNode): Integer;
-    procedure CheckDragStart(ATreeView: TTreeView; var Message: TMessage; var ADone: Boolean);
+    function FolderOfNode(Node: TcxTreeListNode): TzFbDatabaseFolder;
+    function NodeColor(Node: TcxTreeListNode): Integer;
+    function ColorStyle(Color: Integer): TcxStyle;
+    procedure UpdateInactiveStyle;
+    // larghezza della colonna sul nodo visibile più largo (rilascio 040)
+    procedure AdaptColumnWidth;
+    procedure SelectNode(Node: TcxTreeListNode);
     procedure SelectMatching(Kind: TzFbObjectTreeNodeKind; Registration: TzFbDatabaseRegistration; Folder: TzFbDatabaseFolder; Element: TMetadataElement;
       const ObjectName: string; const CategoryText: string);
 
-    procedure TreeInnerWndProc(ATreeView: TTreeView; var Message: TMessage; var ADone: Boolean);
+    procedure TreeWindowProc(var Message: TMessage);
+    procedure CheckDropTarget;
     procedure HandleDropFiles(Drop: THandle);
-    procedure TreeCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; var DefaultDraw: Boolean);
-    procedure TreeExpanded(Sender: TObject; Node: TTreeNode);
-    procedure TreeCollapsed(Sender: TObject; Node: TTreeNode);
+    procedure TreeGetContentStyle(Sender: TcxCustomTreeList; AColumn: TcxTreeListColumn; ANode: TcxTreeListNode; var AStyle: TcxStyle);
+    procedure TreeExpanded(Sender: TcxCustomTreeList; ANode: TcxTreeListNode);
+    procedure TreeCollapsed(Sender: TcxCustomTreeList; ANode: TcxTreeListNode);
+    procedure TreeMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
+    procedure TreeMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
     procedure TreeDragOver(Sender, Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
     procedure TreeDragDrop(Sender, Source: TObject; X, Y: Integer);
     procedure TreeEndDrag(Sender, Target: TObject; X, Y: Integer);
-    function CanDropOn(Dragged, Target: TTreeNode): Boolean;
+    procedure TreeMoveTo(Sender: TcxCustomTreeList; AttachNode: TcxTreeListNode; AttachMode: TcxTreeListNodeAttachMode; Nodes: TList;
+      var IsCopy, Done: Boolean);
+    function IsOwnDrag(Source: TObject): Boolean;
+    function CanDropOn(Dragged, Target: TcxTreeListNode): Boolean;
 
-    procedure SearchChange(Sender: TObject);
-    procedure SearchButtonClick(Sender: TObject; AButtonIndex: Integer);
+    procedure TreeFindCriteriaChanged(Sender: TcxDataFindCriteria; const AChanges: TcxDataFindCriteriaChanges);
     procedure SearchTimerTimer(Sender: TObject);
     procedure TreeDblClick(Sender: TObject);
     procedure TreeKeyDown(Sender: TObject; var Key: Word; Shift: TShiftState);
-    procedure TreeChange(Sender: TObject; Node: TTreeNode);
+    procedure TreeFocusedNodeChanged(Sender: TcxCustomTreeList; APrevFocusedNode, AFocusedNode: TcxTreeListNode);
     procedure MenuPopup(Sender: TObject);
     procedure MenuOpenClick(Sender: TObject);
     procedure MenuRefreshClick(Sender: TObject);
   protected
     procedure Notification(AComponent: TComponent; Operation: TOperation); override;
+    procedure Resize; override;
   public
     constructor Create(aOwner: TComponent); override;
     destructor Destroy; override;
@@ -193,7 +254,7 @@ type
     // Ricostruisce l'albero, mantenendo la ricerca scritta
     procedure Refresh; reintroduce;
 
-    // Apre l'oggetto del nodo scelto tramite l'ospite; False se il nodo non e'
+    // Apre l'oggetto del nodo scelto tramite l'ospite; False se il nodo non è
     // un oggetto o l'ospite non l'ha aperto
     function OpenSelected: Boolean;
 
@@ -205,12 +266,12 @@ type
     function SelectedSession: TzFbSession;
     // cartella del nodo di cartella scelto; nil per gli altri nodi
     function SelectedFolder: TzFbDatabaseFolder;
-    // cartella in cui va cio' che si crea dal nodo scelto: la cartella scelta,
+    // cartella in cui va ciò che si crea dal nodo scelto: la cartella scelta,
     // o quella del database scelto; nil = radice
     function SelectedTargetFolder: TzFbDatabaseFolder;
 
     // sceglie il nodo di un database o di una cartella, aprendo le cartelle
-    // che lo contengono; False se non c'e'
+    // che lo contengono; False se non c'è
     function SelectRegistration(Registration: TzFbDatabaseRegistration): Boolean;
     function SelectFolder(Folder: TzFbDatabaseFolder): Boolean;
 
@@ -221,8 +282,10 @@ type
 
     property SessionManager: TzFbSessionManager read FSessionManager write SetSessionManager;
     property Session: TzFbSession read FSession write SetSession;
-    property Tree: TcxTreeView read FTree;
-    property Search: TcxButtonEdit read FSearch;
+    property Tree: TcxTreeList read FTree;
+    // testo del find panel: scriverlo filtra come se l'avesse scritto
+    // l'utente
+    property SearchText: string read GetSearchText write SetSearchText;
     // doppio clic o Invio su un database non collegato
     property OnDatabaseOpen: TzFbObjectTreeDatabaseEvent read FOnDatabaseOpen write FOnDatabaseOpen;
     // cambio del nodo scelto
@@ -241,8 +304,9 @@ type
 // icona della lista, o l'icona predefinita se il file manca o non si legge.
 function FolderImageIndex(Folder: TzFbDatabaseFolder): Integer;
 
-// Imposta sul Canvas di OnCustomDrawItem i colori dello skin per il nodo
-// scelto: selezione con l'albero attivo, selezione inattiva senza fuoco.
+// Imposta sul Canvas di OnCustomDrawItem di un TcxTreeView i colori dello
+// skin per il nodo scelto: selezione con l'albero attivo, selezione inattiva
+// senza fuoco.
 procedure DrawSkinSelection(Tree: TcxCustomTreeView; Canvas: TCanvas);
 
 implementation
@@ -255,22 +319,32 @@ uses
   System.UITypes,
   Vcl.Forms,
   cxEdit,
+  dxCore,
+  cxFindPanel,
   cxLookAndFeelPainters,
   dxGDIPlusClasses,
   zdx,
+  zCollection,
   zFb.Host,
-  zFb.Security;
+  zFb.Security,
+  zFb.TriggerTypes;
 
 const
-  // pausa di digitazione prima di rifare l'albero con la ricerca
+  // pausa di digitazione prima di applicare la ricerca
   SearchDelay = 300;
+
+type
+  // accesso a HiddenByFilter, protetto nel TcxTreeListNode: i nodi dei
+  // database restano visibili durante la ricerca (ApplySearchResults). Mai
+  // istanziata, solo per il cast
+  TzFbTreeListNodeAccess = class(TcxTreeListNode);
 
 // ---------------------------------------------------------------------------
 // Icone delle cartelle prese da un file
 // ---------------------------------------------------------------------------
 
 // user32: estrae un'icona della misura chiesta da .ico, .exe e .dll (anche le
-// icone grandi in PNG); ExtractIconEx da' solo le due misure di sistema
+// icone grandi in PNG); ExtractIconEx dà solo le due misure di sistema
 function PrivateExtractIcons(lpszFile: PWideChar; nIconIndex, cxIcon, cyIcon: Integer; phicon: Pointer; piconid: Pointer; nIcons, flags: UINT): UINT;
   stdcall; external user32 name 'PrivateExtractIconsW';
 
@@ -318,7 +392,7 @@ begin
     if Immagine.Empty then
       Exit;
 
-    // un'immagine a punti piu' grande della lista verrebbe tagliata in tante
+    // un'immagine a punti più grande della lista verrebbe tagliata in tante
     // icone: si riduce prima alla misura della lista; lo svg resta vettoriale
     if Estensione <> '.svg' then
       Immagine.Resize(TSize.Create(Larghezza, Altezza));
@@ -343,14 +417,14 @@ begin
   if ImmaginiDaFile.TryGetValue(Chiave, Result) then
     Exit;
 
-  // un file mancante non si ricorda: puo' comparire dopo (disco di rete)
+  // un file mancante non si ricorda: può comparire dopo (disco di rete)
   if not FileExists(FileName) then
     Exit(-1);
 
   try
     Result := CaricaImmagineFile(FileName);
   except
-    // file che non e' un'immagine: icona predefinita, senza errori
+    // file che non è un'immagine: icona predefinita, senza errori
     Result := -1;
   end;
 
@@ -379,7 +453,7 @@ begin
 end;
 
 type
-  // Style e' protetta in TcxCustomTreeView (pubblicata solo in TcxTreeView)
+  // Style è protetta in TcxCustomTreeView (pubblicata solo in TcxTreeView)
   TcxCustomTreeViewAccess = class(TcxCustomTreeView);
 
 procedure DrawSkinSelection(Tree: TcxCustomTreeView; Canvas: TCanvas);
@@ -424,41 +498,74 @@ begin
   Height := 400;
 
   FNodeInfos := TObjectList<TzFbObjectTreeNodeInfo>.Create(True);
+  FSearchExpanded := TList<TcxTreeListNode>.Create;
+  FColorStyles := TDictionary<Integer, TcxStyle>.Create;
+  FStyles := TcxStyleRepository.Create(Self);
 
-  FSearch := TcxButtonEdit.Create(Self);
-  FSearch.Parent := Self;
-  FSearch.Align := alTop;
-  // il pulsante svuota la ricerca
-  FSearch.Properties.Buttons[0].Kind := bkEllipsis;
-  FSearch.Properties.Buttons[0].Default := True;
-  FSearch.Properties.OnButtonClick := SearchButtonClick;
-  FSearch.Properties.OnChange := SearchChange;
-  FSearch.Hint := 'Cerca: mostra solo gli oggetti il cui nome contiene il testo';
-  FSearch.ShowHint := True;
-
-  FTree := TcxTreeView.Create(Self);
+  FTree := TcxTreeList.Create(Self);
   FTree.Parent := Self;
   FTree.Align := alClient;
-  FTree.HideSelection := False;
-  FTree.ReadOnly := True;
   FTree.Images := dx.Immagini;
+
+  // una sola colonna, senza intestazione: l'albero sembra un TreeView.
+  // Modifica (2026-11-17, rilascio 040): la colonna non si adatta più alla
+  // larghezza dell'albero, che tagliava i nomi lunghi senza scorrimento: è
+  // larga quanto il nodo visibile più largo, e mai meno dell'albero
+  // (AdaptColumnWidth); se è più larga compare lo scorrimento orizzontale
+  FTree.OptionsView.Headers := False;
+  FTree.OptionsView.ColumnAutoWidth := False;
+  FTree.OptionsView.ShowRoot := True;
+  FTree.OptionsView.FocusRect := False;
+  FTree.OptionsData.Editing := False;
+  FTree.OptionsData.Deleting := False;
+  FTree.OptionsSelection.CellSelect := False;
+  FTree.OptionsSelection.HideSelection := False;
+  FTree.OptionsSelection.MultiSelect := False;
+  FTree.Styles.UseOddEvenStyles := bFalse;
+
+  FInactiveStyle := TcxStyle(FStyles.CreateItem(TcxStyle));
+  FTree.Styles.Inactive := FInactiveStyle;
+
+  FColumn := FTree.CreateColumn;
+  FColumn.DataBinding.ValueType := 'String';
+  FColumn.Options.Editing := False;
+  FColumn.Options.Filtering := False;
+  FColumn.Options.Sorting := False;
+
+  // find panel sempre visibile, compatto, che filtra ed evidenzia: prende il
+  // posto della casella di ricerca di prima
+  FTree.FindPanel.DisplayMode := fpdmAlways;
+  FTree.FindPanel.Layout := fplCompact;
+  FTree.FindPanel.Behavior := fcbFilter;
+  FTree.FindPanel.HighlightSearchResults := True;
+  FTree.FindPanel.UseDelayedFind := True;
+  FTree.FindPanel.ApplyInputDelay := SearchDelay;
+  FTree.FindPanel.ShowCloseButton := False;
+  FTree.FindPanel.ShowFindButton := False;
+  FTree.FindPanel.ShowNextButton := False;
+  FTree.FindPanel.ShowPreviousButton := False;
+  FTree.FindPanel.InfoText := 'Cerca un oggetto...';
+  FTree.OnFindCriteriaChanged := TreeFindCriteriaChanged;
+
   FTree.OnDblClick := TreeDblClick;
   FTree.OnKeyDown := TreeKeyDown;
-  FTree.OnChange := TreeChange;
-  FTree.OnCustomDrawItem := TreeCustomDrawItem;
+  FTree.OnFocusedNodeChanged := TreeFocusedNodeChanged;
   FTree.OnExpanded := TreeExpanded;
   FTree.OnCollapsed := TreeCollapsed;
-  // il tasto destro sceglie il nodo: il menu lavora sul nodo sotto il mouse
-  FTree.RightClickSelect := True;
+  FTree.Styles.OnGetContentStyle := TreeGetContentStyle;
 
   // trascinamento di cartelle e database dentro l'albero: parte da
-  // CheckDragStart, non da DragMode (vedi li')
+  // TreeMouseDown, non da DragMode (vedi lì)
+  FTree.OnMouseDown := TreeMouseDown;
+  FTree.OnMouseUp := TreeMouseUp;
   FTree.OnDragOver := TreeDragOver;
   FTree.OnDragDrop := TreeDragDrop;
   FTree.OnEndDrag := TreeEndDrag;
+  FTree.OnMoveTo := TreeMoveTo;
 
-  // file da Esplora risorse: WM_DROPFILES arriva alla finestra interna
-  FTree.OnInnerTreeViewWndProc := TreeInnerWndProc;
+  // file da Esplora risorse: WM_DROPFILES arriva alla finestra dell'albero
+  FTreeWindowProc := FTree.WindowProc;
+  FTree.WindowProc := TreeWindowProc;
 
   FMenu := TPopupMenu.Create(Self);
   FMenu.Images := dx.Immagini;
@@ -481,7 +588,7 @@ begin
 
   FSearchTimer := TTimer.Create(Self);
   FSearchTimer.Enabled := False;
-  FSearchTimer.Interval := SearchDelay;
+  FSearchTimer.Interval := 10;
   FSearchTimer.OnTimer := SearchTimerTimer;
 end;
 
@@ -497,14 +604,18 @@ begin
   // leggono, poi si svuota l'albero
   if Assigned(FTree) then
   begin
-    FTree.OnInnerTreeViewWndProc := nil;
-    FTree.OnCustomDrawItem := nil;
+    FTree.WindowProc := FTreeWindowProc;
+    FTree.OnFindCriteriaChanged := nil;
+    FTree.OnFocusedNodeChanged := nil;
     FTree.OnExpanded := nil;
     FTree.OnCollapsed := nil;
-    FTree.Items.Clear;
+    FTree.Styles.OnGetContentStyle := nil;
+    FTree.Clear;
   end;
 
   FreeAndNil(FNodeInfos);
+  FreeAndNil(FSearchExpanded);
+  FreeAndNil(FColorStyles);
 
   inherited;
 end;
@@ -546,7 +657,10 @@ begin
     FSessionManager.FreeNotification(Self);
 
   if not (csDestroying in ComponentState) then
+  begin
+    CheckDropTarget;
     Refresh;
+  end;
 end;
 
 procedure TzFbObjectTree.SetSession(const Value: TzFbSession);
@@ -564,6 +678,16 @@ begin
 
   if not (csDestroying in ComponentState) then
     Refresh;
+end;
+
+function TzFbObjectTree.GetSearchText: string;
+begin
+  Result := FTree.FindCriteria.Text;
+end;
+
+procedure TzFbObjectTree.SetSearchText(const Value: string);
+begin
+  FTree.FindCriteria.Text := Value;
 end;
 
 // ---------------------------------------------------------------------------
@@ -618,8 +742,16 @@ begin
   Result := dx.IndiceIcona(Name);
 end;
 
-function TzFbObjectTree.AddNode(Parent: TTreeNode; const Text: string; Kind: TzFbObjectTreeNodeKind; Registration: TzFbDatabaseRegistration;
-  Session: TzFbSession; Element: TMetadataElement; const ObjectName: string): TTreeNode;
+function TzFbObjectTree.NodeInfo(Node: TcxTreeListNode): TzFbObjectTreeNodeInfo;
+begin
+  if Assigned(Node) and Assigned(Node.Data) then
+    Result := TzFbObjectTreeNodeInfo(Node.Data)
+  else
+    Result := nil;
+end;
+
+function TzFbObjectTree.AddNode(Parent: TcxTreeListNode; const Text: string; Kind: TzFbObjectTreeNodeKind; Registration: TzFbDatabaseRegistration;
+  Session: TzFbSession; Element: TMetadataElement; const ObjectName: string): TcxTreeListNode;
 var
   Info: TzFbObjectTreeNodeInfo;
 begin
@@ -632,16 +764,20 @@ begin
 
   FNodeInfos.Add(Info);
 
-  Result := FTree.Items.AddChild(Parent, Text);
-  Result.Data := Info;
+  if Assigned(Parent) then
+    Result := FTree.AddChild(Parent, Info)
+  else
+    Result := FTree.AddChild(FTree.Root, Info);
 
+  Result.Texts[0] := Text;
   Result.ImageIndex := NodeImage(Kind, Element);
   Result.SelectedIndex := Result.ImageIndex;
 end;
 
-function TzFbObjectTree.GetFilter: string;
+// chiave di una categoria per riaprirla dopo Refresh: database e nome
+function TzFbObjectTree.CategoryKey(Info: TzFbObjectTreeNodeInfo): string;
 begin
-  Result := Trim(FSearch.Text);
+  Result := Format('%p|%s', [Pointer(Info.Registration), Info.Caption]);
 end;
 
 procedure TzFbObjectTree.Refresh;
@@ -654,6 +790,9 @@ var
   ObjectName: string;
   CategoryText: string;
   HadSelection: Boolean;
+  OpenCategories: TStringList;
+  Index: Integer;
+  Node: TcxTreeListNode;
 begin
   // scelta di prima, da rimettere dopo: i nodi e le informazioni si rifanno
   Info := SelectedInfo;
@@ -672,46 +811,78 @@ begin
     Folder := Info.Folder;
     Element := Info.Element;
     ObjectName := Info.ObjectName;
-
-    // il conteggio fra parentesi cambia con la ricerca: conta solo il nome
-    if Kind = otnCategory then
-      CategoryText := Trim(Copy(FTree.Selected.Text, 1, Pos(' (', FTree.Selected.Text + ' (') - 1));
+    CategoryText := Info.Caption;
   end;
 
   // i nodi stanno per essere rifatti: nessun riferimento a quelli vecchi
-  if Assigned(FDragNode) then
-  begin
-    FDragNode := nil;
+  FDragNode := nil;
+
+  if FTree.Dragging then
     FTree.EndDrag(False);
-  end;
 
-  FFilling := True;
-  FTree.Items.BeginUpdate;
+  FSearchTimer.Enabled := False;
+
+  // anche prima che l'albero abbia mai avuto il fuoco
+  UpdateInactiveStyle;
+
+  OpenCategories := TStringList.Create;
   try
-    FTree.Items.Clear;
-    FNodeInfos.Clear;
+    OpenCategories.Sorted := True;
+    OpenCategories.Duplicates := dupIgnore;
 
-    if Assigned(FSessionManager) then
-      FillRegistryNodes(nil, nil)
-    else if Assigned(FSession) and FSession.Connected and FSession.Metadata.Loaded then
-      FillObjectNodes(nil, FSession);
+    // categorie aperte dall'utente (non dalla ricerca), da riaprire
+    for Index := 0 to FTree.AbsoluteCount - 1 do
+    begin
+      Node := FTree.AbsoluteItems[Index];
+      Info := NodeInfo(Node);
+
+      if Assigned(Info) and (Info.Kind = otnCategory) and Node.Expanded and (FSearchExpanded.IndexOf(Node) < 0) then
+        OpenCategories.Add(CategoryKey(Info));
+    end;
+
+    FSearchExpanded.Clear;
+
+    FFilling := True;
+    FTree.BeginUpdate;
+    try
+      FTree.Clear;
+      FNodeInfos.Clear;
+
+      if Assigned(FSessionManager) then
+        FillRegistryNodes(nil, nil)
+      else if Assigned(FSession) and FSession.Connected and FSession.Metadata.Loaded then
+        FillObjectNodes(nil, FSession);
+
+      for Index := 0 to FTree.AbsoluteCount - 1 do
+      begin
+        Node := FTree.AbsoluteItems[Index];
+        Info := NodeInfo(Node);
+
+        if Assigned(Info) and (Info.Kind = otnCategory) and (OpenCategories.IndexOf(CategoryKey(Info)) >= 0) then
+          Node.Expanded := True;
+      end;
+    finally
+      FTree.EndUpdate;
+      FFilling := False;
+    end;
   finally
-    FTree.Items.EndUpdate;
-    FFilling := False;
+    FreeAndNil(OpenCategories);
   end;
+
+  // la ricerca scritta resta: conteggi e categorie aperte sui nodi nuovi
+  ApplySearchResults;
 
   if HadSelection then
     SelectMatching(Kind, Registration, Folder, Element, ObjectName, CategoryText);
 end;
 
-procedure TzFbObjectTree.FillRegistryNodes(ParentNode: TTreeNode; Folder: TzFbDatabaseFolder);
+procedure TzFbObjectTree.FillRegistryNodes(ParentNode: TcxTreeListNode; Folder: TzFbDatabaseFolder);
 var
   Registry: TzFbDatabaseRegistry;
   Folders: TList<TzFbDatabaseFolder>;
   Child: TzFbDatabaseFolder;
-  FolderNode: TTreeNode;
+  FolderNode: TcxTreeListNode;
   Index: Integer;
-  Info: TzFbObjectTreeNodeInfo;
 begin
   Registry := FSessionManager.Registry;
 
@@ -732,8 +903,7 @@ begin
     for Child in Folders do
     begin
       FolderNode := AddNode(ParentNode, Child.Name, otnFolder, nil, nil, meTable, '');
-      Info := TzFbObjectTreeNodeInfo(FolderNode.Data);
-      Info.Folder := Child;
+      NodeInfo(FolderNode).Folder := Child;
 
       FolderNode.ImageIndex := FolderImageIndex(Child);
       FolderNode.SelectedIndex := FolderNode.ImageIndex;
@@ -751,10 +921,10 @@ begin
       AddDatabaseNode(ParentNode, Registry[Index]);
 end;
 
-procedure TzFbObjectTree.AddDatabaseNode(ParentNode: TTreeNode; Registration: TzFbDatabaseRegistration);
+procedure TzFbObjectTree.AddDatabaseNode(ParentNode: TcxTreeListNode; Registration: TzFbDatabaseRegistration);
 var
   NodeSession: TzFbSession;
-  DatabaseNode: TTreeNode;
+  DatabaseNode: TcxTreeListNode;
   Caption: string;
 begin
   NodeSession := FSessionManager.Find(Registration);
@@ -773,18 +943,24 @@ begin
   end;
 end;
 
+procedure TzFbObjectTree.SelectNode(Node: TcxTreeListNode);
+begin
+  Node.Focused := True;
+  Node.MakeVisible;
+end;
+
 procedure TzFbObjectTree.SelectMatching(Kind: TzFbObjectTreeNodeKind; Registration: TzFbDatabaseRegistration; Folder: TzFbDatabaseFolder;
   Element: TMetadataElement; const ObjectName: string; const CategoryText: string);
 var
-  Node: TTreeNode;
+  Index: Integer;
+  Node: TcxTreeListNode;
   Info: TzFbObjectTreeNodeInfo;
   Found: Boolean;
 begin
-  Node := FTree.Items.GetFirstNode;
-
-  while Assigned(Node) do
+  for Index := 0 to FTree.AbsoluteCount - 1 do
   begin
-    Info := TzFbObjectTreeNodeInfo(Node.Data);
+    Node := FTree.AbsoluteItems[Index];
+    Info := NodeInfo(Node);
     Found := False;
 
     if Assigned(Info) and (Info.Kind = Kind) then
@@ -794,54 +970,75 @@ begin
         otnDatabase:
           Found := Info.Registration = Registration;
         otnCategory:
-          Found := (Info.Registration = Registration) and (Info.Element = Element) and StartsText(CategoryText + ' (', Node.Text);
+          Found := (Info.Registration = Registration) and (Info.Element = Element) and SameText(Info.Caption, CategoryText);
         otnObject:
           Found := (Info.Registration = Registration) and (Info.Element = Element) and SameText(Info.ObjectName, ObjectName);
       end;
 
-    if Found then
+    // un nodo nascosto dalla ricerca non si sceglie
+    if Found and not Node.IsHidden then
     begin
-      FTree.Selected := Node;
-      Node.MakeVisible;
+      SelectNode(Node);
       Exit;
     end;
-
-    Node := Node.GetNext;
   end;
 end;
 
-procedure TzFbObjectTree.FillObjectNodes(ParentNode: TTreeNode; Session: TzFbSession);
-var
-  Filter: string;
+procedure TzFbObjectTree.FillObjectNodes(ParentNode: TcxTreeListNode; Session: TzFbSession);
 
-  function Matches(const Name: string): Boolean;
-  begin
-    Result := (Filter = '') or ContainsText(Name, Filter);
-  end;
-
-  function Category(Element: TMetadataElement; const Caption: string): TTreeNode;
+  function Category(Element: TMetadataElement; const Caption: string): TcxTreeListNode;
   begin
     Result := AddNode(ParentNode, Caption, otnCategory, Session.Registration, Session, Element, '');
+    NodeInfo(Result).Caption := Caption;
   end;
 
-  procedure Conclude(Node: TTreeNode; const Caption: string);
+  procedure Conclude(Node: TcxTreeListNode);
   begin
-    Node.Text := Format('%s (%d)', [Caption, Node.Count]);
-    // con la ricerca si aprono le categorie che hanno risultati
-    Node.Expanded := (Filter <> '') and (Node.Count > 0);
+    Node.Texts[0] := Format('%s (%d)', [NodeInfo(Node).Caption, Node.Count]);
+  end;
+
+  // Modifica (2026-11-17, rilascio 042): posizioni degli oggetti della
+  // collezione in ordine di nome. Il caricamento li dà già in ordine (ORDER BY
+  // delle routine di META), ma un oggetto riletto da solo
+  // (TzFbSession.ReloadObject, dopo un CREATE dall'editor SQL) entra in fondo
+  // alla collezione, e nell'albero finiva in fondo al suo gruppo fino al
+  // ricollegamento. Il confronto è ordinale, come l'ORDER BY sui nomi di
+  // Firebird: maiuscole prima delle minuscole, _ fra le due
+  function SortedIndexes(Collection: TzCustomCollection): TArray<Integer>;
+  var
+    Names: TStringList;
+    Position: Integer;
+  begin
+    Names := TStringList.Create;
+    try
+      Names.UseLocale := False;
+      Names.CaseSensitive := True;
+      Names.Duplicates := dupAccept;
+      Names.Sorted := True;
+
+      for Position := 0 to Collection.Count - 1 do
+        Names.AddObject(TzCollectionItem(Collection.Items[Position]).Name, TObject(NativeInt(Position)));
+
+      SetLength(Result, Names.Count);
+
+      for Position := 0 to Names.Count - 1 do
+        Result[Position] := Integer(NativeInt(Names.Objects[Position]));
+    finally
+      FreeAndNil(Names);
+    end;
   end;
 
 var
-  DomainsNode, TablesNode, ViewsNode, ProceduresNode: TTreeNode;
-  FunctionsNode, PackagesNode, TriggersNode, GeneratorsNode: TTreeNode;
-  ExceptionsNode, RolesNode: TTreeNode;
-  CharacterSetsNode, CollationsNode, UsersNode: TTreeNode;
+  DomainsNode, TablesNode, ViewsNode, ProceduresNode: TcxTreeListNode;
+  FunctionsNode, PackagesNode, TriggersNode, DatabaseTriggersNode, GeneratorsNode: TcxTreeListNode;
+  ExceptionsNode, RolesNode: TcxTreeListNode;
+  CharacterSetsNode, CollationsNode, UsersNode: TcxTreeListNode;
+  TriggerParent: TcxTreeListNode;
   Index: Integer;
   Metadata: TzMetadata;
   Users: TzFbUserList;
   UsersRead: Boolean;
 begin
-  Filter := GetFilter;
   Metadata := Session.Metadata;
 
   DomainsNode := Category(meDomain, 'Domini');
@@ -851,6 +1048,7 @@ begin
   FunctionsNode := Category(meFunc, 'Funzioni');
   PackagesNode := Category(mePackage, 'Package');
   TriggersNode := Category(meTrigger, 'Trigger');
+  DatabaseTriggersNode := Category(meTrigger, 'Trigger di database');
   GeneratorsNode := Category(meSequence, 'Generatori');
 
   ExceptionsNode := nil;
@@ -869,82 +1067,79 @@ begin
   if Session.CharacterSetsAvailable then
   begin
     CharacterSetsNode := Category(meCharacterSet, 'Set di caratteri');
-    CollationsNode := Category(meCollation, 'Collazioni');
+    CollationsNode := Category(meCollation, 'Collations');
   end;
 
-  for Index := 0 to Metadata.Domains.Count - 1 do
-    if Matches(Metadata.Domains[Index].Name) then
-      AddNode(DomainsNode, Metadata.Domains[Index].Name, otnObject, Session.Registration, Session, meDomain, Metadata.Domains[Index].Name);
+  for Index in SortedIndexes(Metadata.Domains) do
+    AddNode(DomainsNode, Metadata.Domains[Index].Name, otnObject, Session.Registration, Session, meDomain, Metadata.Domains[Index].Name);
 
-  for Index := 0 to Metadata.Tables.Count - 1 do
-    if Matches(Metadata.Tables[Index].Name) then
-      AddNode(TablesNode, Metadata.Tables[Index].Name, otnObject, Session.Registration, Session, meTable, Metadata.Tables[Index].Name);
+  for Index in SortedIndexes(Metadata.Tables) do
+    AddNode(TablesNode, Metadata.Tables[Index].Name, otnObject, Session.Registration, Session, meTable, Metadata.Tables[Index].Name);
 
-  for Index := 0 to Metadata.Views.Count - 1 do
-    if Matches(Metadata.Views[Index].Name) then
-      AddNode(ViewsNode, Metadata.Views[Index].Name, otnObject, Session.Registration, Session, meView, Metadata.Views[Index].Name);
+  for Index in SortedIndexes(Metadata.Views) do
+    AddNode(ViewsNode, Metadata.Views[Index].Name, otnObject, Session.Registration, Session, meView, Metadata.Views[Index].Name);
 
-  for Index := 0 to Metadata.Procedures.Count - 1 do
-    if Matches(Metadata.Procedures[Index].Name) then
-      AddNode(ProceduresNode, Metadata.Procedures[Index].Name, otnObject, Session.Registration, Session, meStoredProc, Metadata.Procedures[Index].Name);
+  for Index in SortedIndexes(Metadata.Procedures) do
+    AddNode(ProceduresNode, Metadata.Procedures[Index].Name, otnObject, Session.Registration, Session, meStoredProc, Metadata.Procedures[Index].Name);
 
-  for Index := 0 to Metadata.Functions.Count - 1 do
-    if Matches(Metadata.Functions[Index].Name) then
-      AddNode(FunctionsNode, Metadata.Functions[Index].Name, otnObject, Session.Registration, Session, meFunc, Metadata.Functions[Index].Name);
+  for Index in SortedIndexes(Metadata.Functions) do
+    AddNode(FunctionsNode, Metadata.Functions[Index].Name, otnObject, Session.Registration, Session, meFunc, Metadata.Functions[Index].Name);
 
-  for Index := 0 to Metadata.Packages.Count - 1 do
-    if Matches(Metadata.Packages[Index].Name) then
-      AddNode(PackagesNode, Metadata.Packages[Index].Name, otnObject, Session.Registration, Session, mePackage, Metadata.Packages[Index].Name);
+  for Index in SortedIndexes(Metadata.Packages) do
+    AddNode(PackagesNode, Metadata.Packages[Index].Name, otnObject, Session.Registration, Session, mePackage, Metadata.Packages[Index].Name);
 
-  for Index := 0 to Metadata.Triggers.Count - 1 do
-    if Matches(Metadata.Triggers[Index].Name) then
-      AddNode(TriggersNode, Metadata.Triggers[Index].Name, otnObject, Session.Registration, Session, meTrigger, Metadata.Triggers[Index].Name);
+  // trigger di database e DDL (senza tabella) nella loro categoria
+  for Index in SortedIndexes(Metadata.Triggers) do
+  begin
+    if IsDatabaseLevelTrigger(Metadata.Triggers[Index].TriggerType) or (Trim(Metadata.Triggers[Index].TableName) = '') then
+      TriggerParent := DatabaseTriggersNode
+    else
+      TriggerParent := TriggersNode;
 
-  for Index := 0 to Metadata.Generators.Count - 1 do
-    if Matches(Metadata.Generators[Index].Name) then
-      AddNode(GeneratorsNode, Metadata.Generators[Index].Name, otnObject, Session.Registration, Session, meSequence, Metadata.Generators[Index].Name);
+    AddNode(TriggerParent, Metadata.Triggers[Index].Name, otnObject, Session.Registration, Session, meTrigger, Metadata.Triggers[Index].Name);
+  end;
 
-  if Assigned(ExceptionsNode) then
-    for Index := 0 to Metadata.Exceptions.Count - 1 do
-      if Matches(Metadata.Exceptions[Index].Name) then
-        AddNode(ExceptionsNode, Metadata.Exceptions[Index].Name, otnObject, Session.Registration, Session, meException, Metadata.Exceptions[Index].Name);
-
-  if Assigned(RolesNode) then
-    for Index := 0 to Metadata.Roles.Count - 1 do
-      if Matches(Metadata.Roles[Index].Name) then
-        AddNode(RolesNode, Metadata.Roles[Index].Name, otnObject, Session.Registration, Session, meRole, Metadata.Roles[Index].Name);
-
-  Conclude(DomainsNode, 'Domini');
-  Conclude(TablesNode, 'Tabelle');
-  Conclude(ViewsNode, 'Viste');
-  Conclude(ProceduresNode, 'Procedure');
-  Conclude(FunctionsNode, 'Funzioni');
-  Conclude(PackagesNode, 'Package');
-  Conclude(TriggersNode, 'Trigger');
-  Conclude(GeneratorsNode, 'Generatori');
+  for Index in SortedIndexes(Metadata.Generators) do
+    AddNode(GeneratorsNode, Metadata.Generators[Index].Name, otnObject, Session.Registration, Session, meSequence, Metadata.Generators[Index].Name);
 
   if Assigned(ExceptionsNode) then
-    Conclude(ExceptionsNode, 'Eccezioni');
+    for Index in SortedIndexes(Metadata.Exceptions) do
+      AddNode(ExceptionsNode, Metadata.Exceptions[Index].Name, otnObject, Session.Registration, Session, meException, Metadata.Exceptions[Index].Name);
 
   if Assigned(RolesNode) then
-    Conclude(RolesNode, 'Ruoli');
+    for Index in SortedIndexes(Metadata.Roles) do
+      AddNode(RolesNode, Metadata.Roles[Index].Name, otnObject, Session.Registration, Session, meRole, Metadata.Roles[Index].Name);
+
+  Conclude(DomainsNode);
+  Conclude(TablesNode);
+  Conclude(ViewsNode);
+  Conclude(ProceduresNode);
+  Conclude(FunctionsNode);
+  Conclude(PackagesNode);
+  Conclude(TriggersNode);
+  Conclude(DatabaseTriggersNode);
+  Conclude(GeneratorsNode);
+
+  if Assigned(ExceptionsNode) then
+    Conclude(ExceptionsNode);
+
+  if Assigned(RolesNode) then
+    Conclude(RolesNode);
 
   if Assigned(CharacterSetsNode) then
   begin
     for Index := 0 to Session.CharacterSets.Count - 1 do
-      if Matches(Session.CharacterSets[Index].Name) then
-        AddNode(CharacterSetsNode, Session.CharacterSets[Index].Name, otnObject, Session.Registration, Session, meCharacterSet, Session.CharacterSets[Index].Name);
+      AddNode(CharacterSetsNode, Session.CharacterSets[Index].Name, otnObject, Session.Registration, Session, meCharacterSet, Session.CharacterSets[Index].Name);
 
-    Conclude(CharacterSetsNode, 'Set di caratteri');
+    Conclude(CharacterSetsNode);
   end;
 
   if Assigned(CollationsNode) then
   begin
     for Index := 0 to Session.Collations.Count - 1 do
-      if Matches(Session.Collations[Index].Name) then
-        AddNode(CollationsNode, Session.Collations[Index].Name, otnObject, Session.Registration, Session, meCollation, Session.Collations[Index].Name);
+      AddNode(CollationsNode, Session.Collations[Index].Name, otnObject, Session.Registration, Session, meCollation, Session.Collations[Index].Name);
 
-    Conclude(CollationsNode, 'Collazioni');
+    Conclude(CollationsNode);
   end;
 
   // gli utenti non sono nel modello: si leggono adesso dal server
@@ -966,10 +1161,9 @@ begin
         UsersNode := Category(meUser, 'Utenti');
 
         for Index := 0 to Users.Count - 1 do
-          if Matches(Users[Index].Name) then
-            AddNode(UsersNode, Users[Index].Name, otnObject, Session.Registration, Session, meUser, Users[Index].Name);
+          AddNode(UsersNode, Users[Index].Name, otnObject, Session.Registration, Session, meUser, Users[Index].Name);
 
-        Conclude(UsersNode, 'Utenti');
+        Conclude(UsersNode);
       end;
     finally
       FreeAndNil(Users);
@@ -978,15 +1172,135 @@ begin
 end;
 
 // ---------------------------------------------------------------------------
+// Ricerca (find panel)
+// ---------------------------------------------------------------------------
+
+// Dopo ogni cambio della ricerca: il conteggio delle categorie conta i nodi
+// rimasti, le categorie e le cartelle con risultati si aprono, quelle aperte
+// dalla ricerca precedente si richiudono.
+procedure TzFbObjectTree.ApplySearchResults;
+var
+  Searching: Boolean;
+  Index: Integer;
+  Node: TcxTreeListNode;
+  Child: TcxTreeListNode;
+  Parent: TcxTreeListNode;
+  Info: TzFbObjectTreeNodeInfo;
+  Visible: Integer;
+  ToExpand: TList<TcxTreeListNode>;
+begin
+  Searching := Trim(SearchText) <> '';
+
+  ToExpand := TList<TcxTreeListNode>.Create;
+  FFilling := True;
+  FTree.BeginUpdate;
+  try
+    for Node in FSearchExpanded do
+      Node.Expanded := False;
+
+    FSearchExpanded.Clear;
+
+    for Index := 0 to FTree.AbsoluteCount - 1 do
+    begin
+      Node := FTree.AbsoluteItems[Index];
+      Info := NodeInfo(Node);
+
+      if not Assigned(Info) then
+        Continue;
+
+      if Info.Kind = otnCategory then
+      begin
+        Visible := 0;
+        Child := Node.getFirstChild;
+
+        while Assigned(Child) do
+        begin
+          if not Child.IsHidden then
+            Inc(Visible);
+
+          Child := Child.getNextSibling;
+        end;
+
+        if Node.Texts[0] <> Format('%s (%d)', [Info.Caption, Visible]) then
+          Node.Texts[0] := Format('%s (%d)', [Info.Caption, Visible]);
+      end
+      else if Searching and (Info.Kind = otnObject) and not Node.IsHidden then
+      begin
+        // oggetto trovato: si aprono i nodi che lo contengono
+        Parent := Node.Parent;
+
+        while Assigned(Parent) and (Parent <> FTree.Root) do
+        begin
+          if not Parent.Expanded and (ToExpand.IndexOf(Parent) < 0) then
+            ToExpand.Add(Parent);
+
+          Parent := Parent.Parent;
+        end;
+      end;
+    end;
+
+    for Node in ToExpand do
+    begin
+      Node.Expanded := True;
+      FSearchExpanded.Add(Node);
+    end;
+  finally
+    FTree.EndUpdate;
+    FFilling := False;
+    FreeAndNil(ToExpand);
+  end;
+
+  // Modifica (2026-11-17, rilascio 040): i database restano sempre
+  // visibili, anche senza oggetti che corrispondono, e con loro le cartelle
+  // che li contengono (SetHiddenByFilter scopre i genitori). Prima un
+  // database non collegato, che non ha nodi sotto, spariva alla prima
+  // lettera scritta e non si poteva più collegare senza svuotare la ricerca.
+  // I loro oggetti restano filtrati. Va fatto dopo l'EndUpdate qui sopra: il
+  // cambio dei conteggi è un cambio di dati, e il TcxTreeList all'EndUpdate
+  // rifiltra tutti i nodi; scoprire un nodo invece cambia solo la struttura
+  // e non fa rifiltrare
+  if Searching then
+  begin
+    FTree.BeginUpdate;
+    try
+      for Index := 0 to FTree.AbsoluteCount - 1 do
+      begin
+        Node := FTree.AbsoluteItems[Index];
+        Info := NodeInfo(Node);
+
+        if Assigned(Info) and (Info.Kind = otnDatabase) and TzFbTreeListNodeAccess(Node).HiddenByFilter then
+          TzFbTreeListNodeAccess(Node).HiddenByFilter := False;
+      end;
+    finally
+      FTree.EndUpdate;
+    end;
+  end;
+
+  AdaptColumnWidth;
+end;
+
+procedure TzFbObjectTree.TreeFindCriteriaChanged(Sender: TcxDataFindCriteria; const AChanges: TcxDataFindCriteriaChanges);
+begin
+  // l'evento arriva mentre il TcxTreeList sta ancora applicando i suoi
+  // cambiamenti: aprire nodi e cambiare testi si fa subito dopo
+  FSearchTimer.Enabled := False;
+  FSearchTimer.Enabled := True;
+end;
+
+procedure TzFbObjectTree.SearchTimerTimer(Sender: TObject);
+begin
+  FSearchTimer.Enabled := False;
+
+  ApplySearchResults;
+end;
+
+// ---------------------------------------------------------------------------
 // Nodo scelto
 // ---------------------------------------------------------------------------
 
 function TzFbObjectTree.SelectedInfo: TzFbObjectTreeNodeInfo;
 begin
-  Result := nil;
-
-  if Assigned(FTree.Selected) and Assigned(FTree.Selected.Data) then
-    Result := TzFbObjectTreeNodeInfo(FTree.Selected.Data);
+  Result := NodeInfo(FTree.FocusedNode);
 end;
 
 function TzFbObjectTree.SelectedRegistration: TzFbDatabaseRegistration;
@@ -1030,19 +1344,18 @@ end;
 
 function TzFbObjectTree.SelectedTargetFolder: TzFbDatabaseFolder;
 begin
-  Result := FolderOfNode(FTree.Selected);
+  Result := FolderOfNode(FTree.FocusedNode);
 end;
 
-function TzFbObjectTree.FolderOfNode(Node: TTreeNode): TzFbDatabaseFolder;
+function TzFbObjectTree.FolderOfNode(Node: TcxTreeListNode): TzFbDatabaseFolder;
 var
   Info: TzFbObjectTreeNodeInfo;
 begin
   Result := nil;
+  Info := NodeInfo(Node);
 
-  if not Assigned(Node) or not Assigned(Node.Data) then
+  if not Assigned(Info) then
     Exit;
-
-  Info := TzFbObjectTreeNodeInfo(Node.Data);
 
   if Info.Kind = otnFolder then
     Result := Info.Folder
@@ -1052,23 +1365,18 @@ end;
 
 function TzFbObjectTree.SelectRegistration(Registration: TzFbDatabaseRegistration): Boolean;
 var
-  Node: TTreeNode;
+  Index: Integer;
   Info: TzFbObjectTreeNodeInfo;
 begin
-  Node := FTree.Items.GetFirstNode;
-
-  while Assigned(Node) do
+  for Index := 0 to FTree.AbsoluteCount - 1 do
   begin
-    Info := TzFbObjectTreeNodeInfo(Node.Data);
+    Info := NodeInfo(FTree.AbsoluteItems[Index]);
 
     if Assigned(Info) and (Info.Kind = otnDatabase) and (Info.Registration = Registration) then
     begin
-      FTree.Selected := Node;
-      Node.MakeVisible;
+      SelectNode(FTree.AbsoluteItems[Index]);
       Exit(True);
     end;
-
-    Node := Node.GetNext;
   end;
 
   Result := False;
@@ -1076,23 +1384,18 @@ end;
 
 function TzFbObjectTree.SelectFolder(Folder: TzFbDatabaseFolder): Boolean;
 var
-  Node: TTreeNode;
+  Index: Integer;
   Info: TzFbObjectTreeNodeInfo;
 begin
-  Node := FTree.Items.GetFirstNode;
-
-  while Assigned(Node) do
+  for Index := 0 to FTree.AbsoluteCount - 1 do
   begin
-    Info := TzFbObjectTreeNodeInfo(Node.Data);
+    Info := NodeInfo(FTree.AbsoluteItems[Index]);
 
     if Assigned(Info) and (Info.Kind = otnFolder) and (Info.Folder = Folder) then
     begin
-      FTree.Selected := Node;
-      Node.MakeVisible;
+      SelectNode(FTree.AbsoluteItems[Index]);
       Exit(True);
     end;
-
-    Node := Node.GetNext;
   end;
 
   Result := False;
@@ -1104,208 +1407,288 @@ begin
 end;
 
 // colore di cartella valido per il nodo: della cartella stessa o, per un
-// database e i suoi nodi, della sua cartella; -1 = nessuno
-function TzFbObjectTree.NodeColor(Node: TTreeNode): Integer;
+// database, della sua cartella; -1 = nessuno
+function TzFbObjectTree.NodeColor(Node: TcxTreeListNode): Integer;
 var
   Info: TzFbObjectTreeNodeInfo;
   Folder: TzFbDatabaseFolder;
 begin
   Result := -1;
-
-  if not Assigned(Node) or not Assigned(Node.Data) then
-    Exit;
-
-  Info := TzFbObjectTreeNodeInfo(Node.Data);
+  Info := NodeInfo(Node);
 
   // solo cartelle e database: le categorie e gli oggetti restano col colore
   // dello skin, se no un database colorato diventerebbe tutto di quel colore
-  if not (Info.Kind in [otnFolder, otnDatabase]) then
+  if not Assigned(Info) or not (Info.Kind in [otnFolder, otnDatabase]) then
     Exit;
 
   Folder := FolderOfNode(Node);
 
-  if Assigned(Folder) and (Folder.EffectiveColor <> TColors.SysNone) then
+  if Assigned(Folder) and (Folder.EffectiveColor <> System.UITypes.TColors.SysNone) then
     Result := Folder.EffectiveColor;
 end;
 
+function TzFbObjectTree.ColorStyle(Color: Integer): TcxStyle;
+begin
+  if FColorStyles.TryGetValue(Color, Result) then
+    Exit;
+
+  Result := TcxStyle(FStyles.CreateItem(TcxStyle));
+  Result.TextColor := TColor(Color);
+  FColorStyles.Add(Color, Result);
+end;
+
+procedure TzFbObjectTree.UpdateInactiveStyle;
+var
+  Painter: TcxCustomLookAndFeelPainter;
+  Sfondo: TColor;
+  Testo: TColor;
+begin
+  Painter := FTree.LookAndFeel.Painter;
+  Sfondo := Painter.DefaultSelectionColor;
+  Testo := Painter.DefaultSelectionTextColor;
+
+  // painter senza colori propri (stile nativo): quelli di sistema
+  if (Sfondo = clNone) or (Sfondo = clDefault) then
+    Sfondo := clHighlight;
+
+  if (Testo = clNone) or (Testo = clDefault) then
+    Testo := clHighlightText;
+
+  if FInactiveStyle.Color <> Sfondo then
+    FInactiveStyle.Color := Sfondo;
+
+  if FInactiveStyle.TextColor <> Testo then
+    FInactiveStyle.TextColor := Testo;
+end;
+
 // ---------------------------------------------------------------------------
-// Disegno, apertura delle cartelle
+// Colore delle cartelle, apertura delle cartelle
 // ---------------------------------------------------------------------------
 
-procedure TzFbObjectTree.TreeCustomDrawItem(Sender: TCustomTreeView; Node: TTreeNode; State: TCustomDrawState; var DefaultDraw: Boolean);
+procedure TzFbObjectTree.TreeGetContentStyle(Sender: TcxCustomTreeList; AColumn: TcxTreeListColumn; ANode: TcxTreeListNode; var AStyle: TcxStyle);
 var
   Colore: Integer;
 begin
-  DefaultDraw := True;
-
-  // nodo scelto: colori dello skin, anche senza fuoco. Prima restavano quelli
-  // del TreeView nativo, che con gli skin scuri davano testo nero su blu
-  // scuro. Il colore della cartella qui non vale: sulla selezione potrebbe
-  // non leggersi.
-  if Node.Selected or (cdsSelected in State) then
-  begin
-    DrawSkinSelection(FTree, Sender.Canvas);
+  // nodo scelto: colori dello skin, come gli altri controlli DevExpress; il
+  // colore della cartella sulla selezione potrebbe non leggersi
+  if not Assigned(ANode) or ANode.Focused or ANode.Selected then
     Exit;
-  end;
 
-  Colore := NodeColor(Node);
+  Colore := NodeColor(ANode);
 
   if Colore >= 0 then
-    Sender.Canvas.Font.Color := TColor(Colore);
+    AStyle := ColorStyle(Colore);
 end;
 
-procedure TzFbObjectTree.TreeExpanded(Sender: TObject; Node: TTreeNode);
+procedure TzFbObjectTree.TreeExpanded(Sender: TcxCustomTreeList; ANode: TcxTreeListNode);
+var
+  Info: TzFbObjectTreeNodeInfo;
 begin
-  if not FFilling and Assigned(Node.Data) and (TzFbObjectTreeNodeInfo(Node.Data).Kind = otnFolder) then
-    TzFbObjectTreeNodeInfo(Node.Data).Folder.Expanded := True;
+  Info := NodeInfo(ANode);
+
+  if not FFilling and Assigned(Info) and (Info.Kind = otnFolder) then
+    Info.Folder.Expanded := True;
+
+  // i nodi appena mostrati possono essere più larghi; durante Refresh e la
+  // ricerca la larghezza si rifà una volta alla fine
+  if not FFilling then
+    AdaptColumnWidth;
 end;
 
-procedure TzFbObjectTree.TreeCollapsed(Sender: TObject; Node: TTreeNode);
+procedure TzFbObjectTree.TreeCollapsed(Sender: TcxCustomTreeList; ANode: TcxTreeListNode);
+var
+  Info: TzFbObjectTreeNodeInfo;
 begin
-  if not FFilling and Assigned(Node.Data) and (TzFbObjectTreeNodeInfo(Node.Data).Kind = otnFolder) then
-    TzFbObjectTreeNodeInfo(Node.Data).Folder.Expanded := False;
+  Info := NodeInfo(ANode);
+
+  if FFilling or not Assigned(Info) then
+    Exit;
+
+  if Info.Kind = otnFolder then
+    Info.Folder.Expanded := False;
+
+  // chiuso a mano: non è più un nodo da richiudere alla fine della ricerca
+  FSearchExpanded.Remove(ANode);
+
+  AdaptColumnWidth;
+end;
+
+procedure TzFbObjectTree.AdaptColumnWidth;
+var
+  Available: Integer;
+begin
+  if not Assigned(FTree) or not Assigned(FColumn) or (csDestroying in ComponentState) or not FTree.HandleAllocated then
+    Exit;
+
+  // ApplyBestFit misura tutti i nodi visibili (BestFitMaxRecordCount -1,
+  // il predefinito), rientro compreso. Sotto la larghezza dell'albero la
+  // colonna si allarga fino al bordo, perché la selezione prenda la riga
+  // intera come prima
+  FColumn.ApplyBestFit;
+
+  Available := FTree.ClientBounds.Right - FTree.ClientBounds.Left;
+
+  if FColumn.DisplayWidth < Available then
+    FColumn.DisplayWidth := Available;
+end;
+
+procedure TzFbObjectTree.Resize;
+begin
+  inherited;
+
+  AdaptColumnWidth;
 end;
 
 // ---------------------------------------------------------------------------
 // Trascinamento dentro l'albero
 // ---------------------------------------------------------------------------
 
-function TzFbObjectTree.CanDropOn(Dragged, Target: TTreeNode): Boolean;
+function TzFbObjectTree.IsOwnDrag(Source: TObject): Boolean;
+begin
+  Result := (Source = FTree) or ((Source is TBaseDragControlObject) and (TBaseDragControlObject(Source).Control = FTree));
+end;
+
+function TzFbObjectTree.CanDropOn(Dragged, Target: TcxTreeListNode): Boolean;
 var
   Info: TzFbObjectTreeNodeInfo;
   Destination: TzFbDatabaseFolder;
 begin
   Result := False;
+  Info := NodeInfo(Dragged);
 
-  if not Assigned(FSessionManager) or not Assigned(Dragged) or not Assigned(Dragged.Data) then
+  if not Assigned(FSessionManager) or not Assigned(Info) then
     Exit;
 
-  Info := TzFbObjectTreeNodeInfo(Dragged.Data);
   Destination := FolderOfNode(Target);
 
   case Info.Kind of
     otnDatabase:
       Result := Destination <> Info.Registration.Folder;
     otnFolder:
-      // non dentro se stessa o una sua figlia, e non dove e' gia'
+      // non dentro se stessa o una sua figlia, e non dove è già
       Result := (Destination <> Info.Folder.Parent) and not (Assigned(Destination) and Destination.IsInside(Info.Folder));
   end;
 end;
 
 // Il trascinamento parte da qui, a mano, e non con DragMode = dmAutomatic:
-// con dmAutomatic la VCL toglie TVS_DISABLEDRAGDROP, e i clic spediti come
-// messaggi (la sonda di collaudo) restano fermi nel ciclo del TreeView nativo.
-//
-// Perche' non si aspetta piu' il movimento del mouse (com'era fino al
-// 2026-11-14): alla pressione del tasto il TreeView nativo cattura il mouse e,
-// in un ciclo suo, toglie dalla coda i movimenti finche' il tasto non si
-// rilascia o il mouse non esce dalla soglia; poi rilascia la cattura
-// (WM_CAPTURECHANGED). I movimenti non arrivavano qui, la fine della cattura
-// cancellava il nodo premuto, e il nodo premuto non era ancora quello scelto
-// (il nativo sceglie al rilascio): il trascinamento non partiva mai.
-//
-// Ora, come fa la VCL con dmAutomatic dopo il ciclo nativo: alla pressione
-// del tasto sulla voce (testo o icona) di una cartella o di un database il
-// nodo si sceglie subito e si chiama BeginDrag(False, soglia). La VCL fa
-// partire il trascinamento solo quando il mouse esce dalla soglia; un clic
-// senza movimento resta un clic, con il nodo gia' scelto. Il segno + / -, le
-// categorie e gli oggetti restano al TreeView nativo come prima; il doppio
-// clic arriva come WM_LBUTTONDBLCLK, che qui non si tocca.
-procedure TzFbObjectTree.CheckDragStart(ATreeView: TTreeView; var Message: TMessage; var ADone: Boolean);
+// alla pressione del tasto sulla voce (testo o icona) di una cartella o di un
+// database il nodo si sceglie subito e si chiama BeginDrag(False, soglia). La
+// VCL fa partire il trascinamento solo quando il mouse esce dalla soglia; un
+// clic senza movimento resta un clic, con il nodo già scelto. Il segno
+// + / -, le categorie e gli oggetti restano al TcxTreeList; il doppio clic
+// (ssDouble) non avvia nulla. Il tasto destro sceglie il nodo sotto il
+// mouse, così il menu lavora su quello.
+procedure TzFbObjectTree.TreeMouseDown(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 var
-  Punto: TPoint;
-  Nodo: TTreeNode;
+  Node: TcxTreeListNode;
   Info: TzFbObjectTreeNodeInfo;
 begin
-  case Message.Msg of
-    WM_LBUTTONDOWN:
-      begin
-        // si trascinano solo cartelle e database, e solo con il registro
-        if not Assigned(FSessionManager) or FTree.Dragging then
-          Exit;
+  if Button = mbRight then
+  begin
+    Node := FTree.GetNodeAt(X, Y);
 
-        Punto := SmallPointToPoint(TWMMouse(Message).Pos);
+    if Assigned(Node) then
+      Node.Focused := True;
 
-        if [htOnIcon, htOnLabel] * ATreeView.GetHitTestInfoAt(Punto.X, Punto.Y) = [] then
-          Exit;
-
-        Nodo := ATreeView.GetNodeAt(Punto.X, Punto.Y);
-
-        if not Assigned(Nodo) or not Assigned(Nodo.Data) then
-          Exit;
-
-        Info := TzFbObjectTreeNodeInfo(Nodo.Data);
-
-        if not (Info.Kind in [otnFolder, otnDatabase]) then
-          Exit;
-
-        // quello che il TreeView nativo farebbe al clic: fuoco e scelta
-        if ATreeView.CanFocus and not ATreeView.Focused then
-          ATreeView.SetFocus;
-
-        Nodo.Selected := True;
-        Nodo.Focused := True;
-
-        FDragNode := Nodo;
-        FTree.BeginDrag(False, Mouse.DragThreshold);
-
-        // il TreeView nativo non riceve la pressione: non parte il suo ciclo
-        Message.Result := 0;
-        ADone := True;
-      end;
-    WM_LBUTTONUP:
-      // Con il mouse vero il rilascio va alla finestra di cattura della VCL,
-      // che chiude da se' il trascinamento; qui arriva solo un rilascio
-      // spedito come messaggio (la sonda), e senza questa riga il
-      // trascinamento resterebbe aperto in attesa del mouse.
-      if FTree.Dragging then
-        FTree.EndDrag(False);
+    Exit;
   end;
+
+  if (Button <> mbLeft) or (ssDouble in Shift) then
+    Exit;
+
+  // si trascinano solo cartelle e database, e solo con il registro
+  if not Assigned(FSessionManager) or FTree.Dragging then
+    Exit;
+
+  FTree.HitTest.ReCalculate(Point(X, Y));
+
+  if not FTree.HitTest.HitAtNode or FTree.HitTest.HitAtButton then
+    Exit;
+
+  if FTree.HitTest.HitAtIndent and not FTree.HitTest.HitAtImages then
+    Exit;
+
+  Node := FTree.HitTest.HitNode;
+  Info := NodeInfo(Node);
+
+  if not Assigned(Info) or not (Info.Kind in [otnFolder, otnDatabase]) then
+    Exit;
+
+  if FTree.CanFocus and not FTree.Focused then
+    FTree.SetFocus;
+
+  Node.Focused := True;
+
+  FDragNode := Node;
+  FDragMoved := False;
+  FTree.BeginDrag(False, Mouse.DragThreshold);
 end;
 
-// punto degli eventi del contenitore (TcxTreeView), riportato alla finestra
-// interna, che sta dentro il bordo del contenitore
-function TzFbObjectTree.NodeAt(X, Y: Integer): TTreeNode;
+procedure TzFbObjectTree.TreeMouseUp(Sender: TObject; Button: TMouseButton; Shift: TShiftState; X, Y: Integer);
 begin
-  Result := FTree.InnerTreeView.GetNodeAt(X - FTree.InnerTreeView.Left, Y - FTree.InnerTreeView.Top);
+  // Con il mouse vero il rilascio va alla finestra di cattura della VCL, che
+  // chiude da sé il trascinamento; qui arriva solo un rilascio spedito come
+  // messaggio (la sonda), e senza questa riga il trascinamento resterebbe
+  // aperto in attesa del mouse.
+  if (Button = mbLeft) and FTree.Dragging then
+    FTree.EndDrag(False);
 end;
 
 procedure TzFbObjectTree.TreeDragOver(Sender, Source: TObject; X, Y: Integer; State: TDragState; var Accept: Boolean);
 begin
-  Accept := (Source = FTree) and CanDropOn(FDragNode, NodeAt(X, Y));
+  Accept := IsOwnDrag(Source) and CanDropOn(FDragNode, FTree.GetNodeAt(X, Y));
 end;
 
 procedure TzFbObjectTree.TreeDragDrop(Sender, Source: TObject; X, Y: Integer);
 var
   Info: TzFbObjectTreeNodeInfo;
+  Target: TcxTreeListNode;
   Destination: TzFbDatabaseFolder;
-  Moved: Boolean;
 begin
-  if (Source <> FTree) or not CanDropOn(FDragNode, NodeAt(X, Y)) then
+  Target := FTree.GetNodeAt(X, Y);
+
+  if not IsOwnDrag(Source) or not CanDropOn(FDragNode, Target) then
     Exit;
 
-  Info := TzFbObjectTreeNodeInfo(FDragNode.Data);
-  Destination := FolderOfNode(NodeAt(X, Y));
-  Moved := False;
+  Info := NodeInfo(FDragNode);
+  Destination := FolderOfNode(Target);
 
   case Info.Kind of
     otnDatabase:
       begin
         FSessionManager.Registry.MoveRegistration(Info.Registration, Destination);
-        Moved := True;
+        FDragMoved := True;
       end;
     otnFolder:
-      Moved := FSessionManager.Registry.MoveFolder(Info.Folder, Destination);
+      FDragMoved := FSessionManager.Registry.MoveFolder(Info.Folder, Destination);
   end;
 
+  // la cartella di arrivo si apre, così si vede dove è finito
+  if FDragMoved and Assigned(Destination) then
+    Destination.Expanded := True;
+
+  // l'albero si rifà in TreeEndDrag: qui il TcxTreeList usa ancora i nodi
+  // del trascinamento
+end;
+
+// Il TcxTreeList sposterebbe da sé i nodi trascinati: il registro è la
+// sola fonte, e l'albero si rifà da lì.
+procedure TzFbObjectTree.TreeMoveTo(Sender: TcxCustomTreeList; AttachNode: TcxTreeListNode; AttachMode: TcxTreeListNodeAttachMode; Nodes: TList;
+  var IsCopy, Done: Boolean);
+begin
+  Done := True;
+end;
+
+procedure TzFbObjectTree.TreeEndDrag(Sender, Target: TObject; X, Y: Integer);
+var
+  Moved: Boolean;
+begin
+  Moved := FDragMoved;
   FDragNode := nil;
+  FDragMoved := False;
 
   if not Moved then
     Exit;
-
-  // la cartella di arrivo si apre, cosi' si vede dove e' finito
-  if Assigned(Destination) then
-    Destination.Expanded := True;
 
   Refresh;
 
@@ -1313,42 +1696,43 @@ begin
     FOnRegistryChanged(Self);
 end;
 
-procedure TzFbObjectTree.TreeEndDrag(Sender, Target: TObject; X, Y: Integer);
-begin
-  FDragNode := nil;
-end;
-
 // ---------------------------------------------------------------------------
 // File da Esplora risorse
 // ---------------------------------------------------------------------------
 
-procedure TzFbObjectTree.TreeInnerWndProc(ATreeView: TTreeView; var Message: TMessage; var ADone: Boolean);
+// la finestra accetta i file da quando ha la maniglia: alla prima occasione
+// dopo la creazione, e di nuovo se la maniglia cambia
+procedure TzFbObjectTree.CheckDropTarget;
+begin
+  if Assigned(FSessionManager) and FTree.HandleAllocated and (FTree.Handle <> FDropHandle) and not (csDestroying in FTree.ComponentState) then
+  begin
+    FDropHandle := FTree.Handle;
+    DragAcceptFiles(FDropHandle, True);
+  end;
+end;
+
+procedure TzFbObjectTree.TreeWindowProc(var Message: TMessage);
 begin
   case Message.Msg of
-    WM_NCCREATE, WM_CREATE, WM_NCDESTROY:
-      Exit;
-    WM_DESTROY:
-      begin
-        FDropHandle := 0;
-        Exit;
-      end;
     WM_DROPFILES:
       begin
         HandleDropFiles(THandle(Message.WParam));
         Message.Result := 0;
-        ADone := True;
         Exit;
       end;
-    WM_LBUTTONDOWN, WM_LBUTTONUP:
-      CheckDragStart(ATreeView, Message, ADone);
+    WM_DESTROY:
+      FDropHandle := 0;
+    WM_SETFOCUS, WM_KILLFOCUS:
+      UpdateInactiveStyle;
   end;
 
-  // la finestra accetta i file da quando ha la maniglia: alla prima
-  // occasione dopo la creazione, e di nuovo se la maniglia cambia
-  if Assigned(FSessionManager) and ATreeView.HandleAllocated and (ATreeView.Handle <> FDropHandle) then
-  begin
-    FDropHandle := ATreeView.Handle;
-    DragAcceptFiles(FDropHandle, True);
+  FTreeWindowProc(Message);
+
+  case Message.Msg of
+    WM_NCCREATE, WM_CREATE, WM_DESTROY, WM_NCDESTROY:
+      ;
+  else
+    CheckDropTarget;
   end;
 end;
 
@@ -1381,12 +1765,12 @@ begin
           Files.Add(NomeFile);
       end;
 
-      // punto di rilascio nella finestra interna: la cartella del nodo li'
+      // punto di rilascio nella finestra dell'albero: la cartella del nodo lì
       if DragQueryPoint(HDROP(Drop), Punto) then
-        Folder := FolderOfNode(FTree.InnerTreeView.GetNodeAt(Punto.X, Punto.Y));
+        Folder := FolderOfNode(FTree.GetNodeAt(Punto.X, Punto.Y));
     finally
       // i dati del trascinamento si liberano prima delle finestre della
-      // registrazione: WM_DROPFILES e' un messaggio accodato, Esplora risorse
+      // registrazione: WM_DROPFILES è un messaggio accodato, Esplora risorse
       // non resta in attesa
       DragFinish(HDROP(Drop));
     end;
@@ -1428,25 +1812,6 @@ end;
 // Eventi
 // ---------------------------------------------------------------------------
 
-procedure TzFbObjectTree.SearchChange(Sender: TObject);
-begin
-  // il riempimento non parte a ogni tasto: si aspetta la pausa di digitazione
-  FSearchTimer.Enabled := False;
-  FSearchTimer.Enabled := True;
-end;
-
-procedure TzFbObjectTree.SearchButtonClick(Sender: TObject; AButtonIndex: Integer);
-begin
-  FSearch.Text := '';
-end;
-
-procedure TzFbObjectTree.SearchTimerTimer(Sender: TObject);
-begin
-  FSearchTimer.Enabled := False;
-
-  Refresh;
-end;
-
 procedure TzFbObjectTree.TreeDblClick(Sender: TObject);
 var
   Info: TzFbObjectTreeNodeInfo;
@@ -1478,7 +1843,7 @@ begin
   end;
 end;
 
-procedure TzFbObjectTree.TreeChange(Sender: TObject; Node: TTreeNode);
+procedure TzFbObjectTree.TreeFocusedNodeChanged(Sender: TcxCustomTreeList; APrevFocusedNode, AFocusedNode: TcxTreeListNode);
 begin
   if Assigned(FOnChange) then
     FOnChange(Self);

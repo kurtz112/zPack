@@ -208,6 +208,15 @@ type
     // builder (ColumnEdge): le guide della griglia della card la usano per
     // cadere esattamente sui bordi dei campi.
     class function GridColumnEdge(const CapacityPx, ColumnIndex, GridCols, ItemGapPx: integer): integer; static;
+    // Righe a bordo uniforme (TzDbCardProps.JustifyRows): date le colonne
+    // occupate dai campi di una riga della griglia, restituisce le colonne
+    // dopo averla allargata fino a GridCols. La riga si allarga solo se e'
+    // piu' corta della griglia e occupata per almeno due terzi; le colonne
+    // mancanti vanno ai soli campi senza ColSpan fisso (Fixed falso), in
+    // proporzione alle colonne che hanno gia', e il resto una per volta
+    // partendo dal campo piu' largo. In ogni altro caso (riga piena, riga
+    // corta, tutti i campi fissi, griglia spenta) restituisce Spans invariato.
+    class function JustifySpans(const Spans: TArray<integer>; const Fixed: TArray<boolean>; const GridCols: integer): TArray<integer>; static;
   end;
 
   TzCardLayoutBuilder = class
@@ -263,7 +272,22 @@ type
   // di default (TdxDefaultLayoutLookAndFeels) risolto dal container.
   TdxLayoutContainerAccess = class(TdxLayoutContainer);
 
+  // Campo agganciato a colonne nella riga in costruzione: serve a
+  // riallargare la riga alla chiusura (vedi JustifyRow nel Build).
+  TRowGridItem = record
+    Item: TdxLayoutItem;
+    Field: TzLayoutFieldInfo;
+    Span: integer; // colonne occupate
+    Fixed: boolean; // ColSpan fisso del campo: non si allarga
+  end;
+
   TGroupRowState = class
+  public
+    GrpGridItems: TList<TRowGridItem>; // campi agganciati a colonne nella riga interna corrente
+    GrpRowFloating: boolean; // la riga interna corrente contiene item non agganciati (booleani, memo con riserva)
+    constructor Create;
+    destructor Destroy; override;
+  public
     GrpCtrlName: string; // nome del ctGroupBox nella collection (es. 'grpAzienda')
     ParentGroup: TdxLayoutGroup; // il TdxLayoutGroup del gruppo
     GrpCurrentRow: TdxLayoutGroup;
@@ -276,6 +300,20 @@ type
     GrpNextPx: integer; // posizione px del prossimo item nella riga interna corrente
     GrpFieldCount: integer; // campi reali nella riga interna corrente (esclude il filler)
   end;
+
+{ TGroupRowState }
+
+constructor TGroupRowState.Create;
+begin
+  inherited Create;
+  GrpGridItems := TList<TRowGridItem>.Create;
+end;
+
+destructor TGroupRowState.Destroy;
+begin
+  FreeAndNil(GrpGridItems);
+  inherited;
+end;
 
 { TzLayoutFieldInfo }
 
@@ -485,6 +523,70 @@ begin
   result := (ColumnIndex * InnerWidth) div GridCols + ColumnIndex * ItemGapPx;
 end;
 
+class function TzLayoutMetrics.JustifySpans(const Spans: TArray<integer>; const Fixed: TArray<boolean>; const GridCols: integer): TArray<integer>;
+var
+  i, Occupate, Allargabili, Mancanti, Assegnate, Migliore: integer;
+  Aggiunte: TArray<integer>;
+
+  function IsFixed(const Index: integer): boolean;
+  begin
+    result := (Index < Length(Fixed)) and Fixed[Index];
+  end;
+
+begin
+  result := Copy(Spans);
+
+  if (GridCols <= 1) or (Length(Spans) = 0) then
+    Exit;
+
+  Occupate := 0;
+  Allargabili := 0;
+  for i := 0 to High(Spans) do
+  begin
+    if Spans[i] <= 0 then
+      Exit; // campo non agganciato a colonne: la riga non si tocca
+    Inc(Occupate, Spans[i]);
+    if not IsFixed(i) then
+      Inc(Allargabili, Spans[i]);
+  end;
+
+  if Occupate >= GridCols then
+    Exit; // riga gia' piena
+  if Occupate * 3 < GridCols * 2 then
+    Exit; // riga corta (meno di due terzi): resta com'e'
+  if Allargabili = 0 then
+    Exit; // solo campi con colonne fisse
+
+  // Quota proporzionale alle colonne gia' occupate, arrotondata per difetto
+  Mancanti := GridCols - Occupate;
+  SetLength(Aggiunte, Length(Spans));
+  Assegnate := 0;
+  for i := 0 to High(Spans) do
+    if IsFixed(i) then
+      Aggiunte[i] := 0
+    else
+    begin
+      Aggiunte[i] := (Mancanti * Spans[i]) div Allargabili;
+      Inc(Assegnate, Aggiunte[i]);
+    end;
+
+  // Resto: una colonna per volta al campo allargabile che ne ha ricevute
+  // meno in proporzione; a parita' il piu' largo, poi il primo
+  while Assegnate < Mancanti do
+  begin
+    Migliore := -1;
+    for i := 0 to High(Spans) do
+      if not IsFixed(i) then
+        if (Migliore < 0) or (Aggiunte[i] * Spans[Migliore] < Aggiunte[Migliore] * Spans[i]) or ((Aggiunte[i] * Spans[Migliore] = Aggiunte[Migliore] * Spans[i]) and (Spans[i] > Spans[Migliore])) then
+          Migliore := i;
+    Inc(Aggiunte[Migliore]);
+    Inc(Assegnate);
+  end;
+
+  for i := 0 to High(Spans) do
+    result[i] := Spans[i] + Aggiunte[i];
+end;
+
 { TzCardLayoutNames }
 
 class function TzCardLayoutNames.FieldItem(const CardName, FieldName: string): string;
@@ -648,6 +750,8 @@ var
   CurrentColsUsed: integer; // colonne di griglia consumate nella riga root corrente
   CurrentNextPx: integer; // posizione px del prossimo item nella riga root corrente (griglia)
   CurrentFieldCount: integer; // numero di campi/gruppi reali piazzati nella riga corrente (esclude il filler)
+  CurrentGridItems: TList<TRowGridItem>; // campi agganciati a colonne nella riga root corrente
+  CurrentRowFloating: boolean; // la riga root corrente contiene item non agganciati (booleani, memo con riserva)
   ItemGapPx: integer; // offset reale tra item adiacenti (TzLayoutMetrics.ItemGap)
   RowGuardPx: integer; // banda di sicurezza sottratta alla capacita' prima di calcolare le colonne
   RowCapacityPx: integer; // capacita' UTILE della riga root (RowMaxPx - RowGuardPx)
@@ -762,6 +866,61 @@ var
       result := GridCols;
   end;
 
+  // --- Righe a bordo uniforme (Props.JustifyRows) ---
+  // Alla chiusura di una riga di soli campi agganciati a colonne, rimasta
+  // piu' corta della griglia ma occupata per almeno due terzi, le colonne
+  // mancanti si distribuiscono ai campi senza ColSpan fisso (vedi
+  // TzLayoutMetrics.JustifySpans): il bordo destro coincide con quello delle
+  // righe piene. Le larghezze si ricalcolano dai bordi di colonna, quindi
+  // restano allineate al pixel con le altre righe. Una riga con booleani o
+  // con un memo che riserva spazio ai flag non si tocca: avanzano a pixel.
+  procedure JustifyRow(Items: TList<TRowGridItem>; const Floating: boolean; const CapacityPx: integer; var ColsUsed, NextPx: integer);
+  var
+    Spans, NewSpans: TArray<integer>;
+    Fixed: TArray<boolean>;
+    i, Col, Somma, WidthPx: integer;
+    Changed: boolean;
+  begin
+    if not Props.JustifyRows or (GridCols <= 1) or Floating then
+      Exit;
+    if (Items.Count = 0) or (ColsUsed >= GridCols) then
+      Exit;
+
+    SetLength(Spans, Items.Count);
+    SetLength(Fixed, Items.Count);
+    Somma := 0;
+    for i := 0 to Items.Count - 1 do
+    begin
+      Spans[i] := Items[i].Span;
+      Fixed[i] := Items[i].Fixed;
+      Inc(Somma, Spans[i]);
+    end;
+    // I campi devono essere contigui dalla colonna 0: e' la condizione che
+    // rende ricalcolabili le posizioni dai soli span.
+    if Somma <> ColsUsed then
+      Exit;
+
+    NewSpans := TzLayoutMetrics.JustifySpans(Spans, Fixed, GridCols);
+    Changed := false;
+    for i := 0 to High(Spans) do
+      if NewSpans[i] <> Spans[i] then
+        Changed := true;
+    if not Changed then
+      Exit;
+
+    Col := 0;
+    for i := 0 to Items.Count - 1 do
+    begin
+      WidthPx := Max(RowModel.CharWidth, ColumnEdge(CapacityPx, Col + NewSpans[i]) - ItemGapPx - ColumnEdge(CapacityPx, Col));
+      Items[i].Item.Width := WidthPx;
+      Items[i].Field.BuiltColSpan := NewSpans[i];
+      Items[i].Field.BuiltWidthPx := WidthPx;
+      Inc(Col, NewSpans[i]);
+    end;
+    ColsUsed := Col;
+    NextPx := ColumnEdge(CapacityPx, Col);
+  end;
+
   // --- Gestione righe root ---
   procedure FlushRow;
   // Chiude la riga corrente. Una riga di CAMPI riceve un filler per assorbire
@@ -778,6 +937,8 @@ var
       Exit;
     if not CurrentRowIsGroup then
     begin
+      JustifyRow(CurrentGridItems, CurrentRowFloating, RowCapacityPx, CurrentColsUsed, CurrentNextPx);
+
       // Residuo esatto della riga: in modalita' griglia e' capacita' meno la
       // posizione del prossimo item (gia' comprensiva dei gutter reali); senza
       // griglia e' il calcolo storico a somma di larghezze + gap stimati.
@@ -803,6 +964,8 @@ var
     CurrentNextPx := 0;
     CurrentFieldCount := 0;
     CurrentRowIsGroup := false;
+    CurrentGridItems.Clear;
+    CurrentRowFloating := false;
     // NB: nessun Inc(RowIndex) qui — lo fa EnsureRow alla creazione della riga
     // (uno per riga). Il doppio incremento desincronizzava i nomi di righe e
     // filler.
@@ -840,6 +1003,8 @@ var
     if not Assigned(gs.GrpCurrentRow) then
       Exit;
 
+    JustifyRow(gs.GrpGridItems, gs.GrpRowFloating, gs.GrpMaxPx, gs.GrpColsUsed, gs.GrpNextPx);
+
     // Residuo esatto della riga interna (vedi FlushRow)
     // Capacita' PIENA (non quella ridotta dalla banda): cosi' il filler include
     // anche la banda di sicurezza ed e' lui, essendo ahClient, ad assorbire
@@ -863,6 +1028,8 @@ var
     gs.GrpColsUsed := 0;
     gs.GrpNextPx := 0;
     gs.GrpFieldCount := 0;
+    gs.GrpGridItems.Clear;
+    gs.GrpRowFloating := false;
   end;
 
   function EnsureGroupRow(gs: TGroupRowState): TdxLayoutGroup;
@@ -1075,6 +1242,7 @@ var
     gs: TGroupRowState;
     memoReserve: integer; // px riservati ai flag rpSameRow che seguono un memo (0 = nessuno)
     fixedSpan: integer; // colonne fisse del campo (0 = calcolate dal Size)
+    gridItem: TRowGridItem; // registrazione per le righe a bordo uniforme
 
     function BoolSlotPx: integer;
     var
@@ -1470,6 +1638,11 @@ var
     // (rami ctPickList/ctPickListImage), non con FixedSize qui: cosi' resta
     // elastico al resize.
 
+    gridItem.Item := dxItem;
+    gridItem.Field := field;
+    gridItem.Span := span;
+    gridItem.Fixed := fixedSpan > 0;
+
     countedInGroup := false;
     if Assigned(gs) and Assigned(gs.ParentGroup) then
     begin
@@ -1477,6 +1650,11 @@ var
       Inc(gs.GrpFieldCount);
       if GridCols > 1 then
       begin
+        if isGridItem and (span > 0) then
+          gs.GrpGridItems.Add(gridItem)
+        else
+          gs.GrpRowFloating := true;
+
         if span > 0 then
         begin
           // Item agganciato: avanza per colonne, la posizione successiva e'
@@ -1509,6 +1687,11 @@ var
       Inc(CurrentFieldCount);
       if GridCols > 1 then
       begin
+        if isGridItem and (span > 0) then
+          CurrentGridItems.Add(gridItem)
+        else
+          CurrentRowFloating := true;
+
         if span > 0 then
         begin
           CurrentColsUsed := startCol + span;
@@ -1720,6 +1903,7 @@ begin
   CaptionMeasure.Canvas.Font.Assign(lc.Font);
 
   GroupStates := TObjectDictionary<string, TGroupRowState>.Create([doOwnsValues]);
+  CurrentGridItems := TList<TRowGridItem>.Create;
   try
     lc.BeginUpdate;
     try
@@ -1731,6 +1915,7 @@ begin
       CurrentFieldCount := 0;
       RowIndex := 0;
       CurrentRowIsGroup := false;
+      CurrentRowFloating := false;
 
       // ==============================================================
       // PRIMA PASSATA: crea TdxLayoutGroup per ctGroupBox/ctCheckGroupBox
@@ -1899,6 +2084,7 @@ begin
     end;
   finally
     FreeAndNil(GroupStates);
+    FreeAndNil(CurrentGridItems);
     FreeAndNil(CaptionMeasure);
     FreeAndNil(PrevGroupAreaWidths);
   end;

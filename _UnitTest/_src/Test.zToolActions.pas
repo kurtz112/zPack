@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-03
+// Ultima modifica: 2026-11-23
 // ---------------------------------------------------------------------------
 unit Test.zToolActions;
 
@@ -16,7 +16,10 @@ unit Test.zToolActions;
 //     volatili e ricostruzione sospesa (ZBASE-TLA-004, 005, 006);
 //   - BuildFromProps (ZBASE-TLA-007);
 //   - descrizione testuale (ZBASE-TLA-009);
-//   - risoluzione del proprietario delle azioni (ZBASE-TLA-010).
+//   - risoluzione del proprietario delle azioni (ZBASE-TLA-010);
+//   - suggerimento esteso: dati, copia e creazione del TdxScreenTip
+//     (ZBASE-TLA-011), senza barra: si prova CreateScreenTip, non il
+//     collegamento al pulsante fatto da CreateButtons.
 // CreateButtons (ZBASE-TLA-008) richiede un TdxBarManager con la barra a
 // video e non e' provata. Le azioni sono TAction create senza lista.
 //
@@ -32,6 +35,9 @@ uses
   Vcl.Controls,
   Vcl.ImgList,
   DUnitX.TestFramework,
+  cxGraphics,
+  cxImageList,
+  dxScreenTip,
   zToolActions;
 
 type
@@ -108,6 +114,21 @@ type
     // DIV-TLA-1 (corretta)
     [Test]
     procedure Divergenza_DIV_TLA_1_AssegnareToolbarProps_CopiaIlContenuto;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_Creazione_VuotoENonSalvato;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_SoleIcone_RestaVuoto;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_SetScreenTip_ConcatenabileESalvato;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_AssignDellaVoce_CopiaTestiEIcone;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_ImageIndexByName_ListaNullaONomeAssente_MenoUno;
   end;
 
   [TestFixture]
@@ -215,6 +236,24 @@ type
     // DIV-TLA-4
     [Test]
     procedure Divergenza_DIV_TLA_4_NascostaOvunque_DiceSoloCard;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_BuildFromProps_CopiatoPerValore;
+    // ZBASE-TLA-011 e Mantis #319
+    [Test]
+    procedure ScreenTip_AssignDellElenco_PassaAllaScheda;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_CreateScreenTip_VuotoOSenzaAzione_Nil;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_CreateScreenTip_IntestazioneVuota_PrendeLaDidascalia;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_CreateScreenTip_IconaInesistente_NessunErrore;
+    // ZBASE-TLA-011
+    [Test]
+    procedure ScreenTip_Description_AggiungeIlTesto;
   end;
 
   [TestFixture]
@@ -286,6 +325,7 @@ type
 implementation
 
 uses
+  System.TypInfo,
   zDbViewDlg;
 
 // TTestZToolActionsProps
@@ -652,6 +692,100 @@ begin
   finally
     Voce.Free;
     Altro.Free;
+  end;
+end;
+
+procedure TTestZToolActionsProps.ScreenTip_Creazione_VuotoENonSalvato;
+var
+  Voce: TzToolActionProps;
+begin
+  Voce := TzToolActionProps.Create(nil);
+  try
+    Assert.IsNotNull(Voce.ScreenTip);
+    Assert.IsTrue(Voce.ScreenTip.IsEmpty);
+    // Le voci senza suggerimento non cambiano nell'LZ
+    Assert.IsFalse(IsStoredProp(Voce, 'ScreenTip'));
+  finally
+    Voce.Free;
+  end;
+end;
+
+procedure TTestZToolActionsProps.ScreenTip_SoleIcone_RestaVuoto;
+var
+  Voce: TzToolActionProps;
+begin
+  Voce := TzToolActionProps.Create(nil);
+  try
+    Voce.ScreenTip.HeaderImageName := 'save';
+    Voce.ScreenTip.Header := '   ';
+
+    Assert.IsTrue(Voce.ScreenTip.IsEmpty, 'icone e spazi non fanno un suggerimento');
+    Assert.IsFalse(IsStoredProp(Voce, 'ScreenTip'));
+  finally
+    Voce.Free;
+  end;
+end;
+
+procedure TTestZToolActionsProps.ScreenTip_SetScreenTip_ConcatenabileESalvato;
+var
+  Voce: TzToolActionProps;
+begin
+  Voce := TzToolActionProps.Create(nil);
+  try
+    Assert.AreSame(TObject(Voce), TObject(Voce.HideInCard.SetScreenTip('Stampa', 'Stampa il contratto', 'F1 per la guida')));
+
+    Assert.AreEqual('Stampa', Voce.ScreenTip.Header);
+    Assert.AreEqual('Stampa il contratto', Voce.ScreenTip.Description);
+    Assert.AreEqual('F1 per la guida', Voce.ScreenTip.Footer);
+    Assert.IsFalse(Voce.ScreenTip.IsEmpty);
+    Assert.IsTrue(IsStoredProp(Voce, 'ScreenTip'));
+  finally
+    Voce.Free;
+  end;
+end;
+
+procedure TTestZToolActionsProps.ScreenTip_AssignDellaVoce_CopiaTestiEIcone;
+var
+  Origine, Destinazione: TzToolActionProps;
+begin
+  Origine := TzToolActionProps.Create(nil);
+  Destinazione := TzToolActionProps.Create(nil);
+  try
+    Origine.Name := 'Stampa';
+    Origine.ScreenTip.Header := 'Titolo';
+    Origine.ScreenTip.HeaderImageName := 'print';
+    Origine.ScreenTip.Description := 'Testo';
+    Origine.ScreenTip.DescriptionImageName := 'printpreview';
+    Origine.ScreenTip.Footer := 'Piede';
+    Origine.ScreenTip.FooterImageName := 'help';
+
+    Destinazione.Assign(Origine);
+
+    Assert.AreNotSame(TObject(Origine.ScreenTip), TObject(Destinazione.ScreenTip), 'nessun alias');
+    Assert.AreEqual('Titolo', Destinazione.ScreenTip.Header);
+    Assert.AreEqual('print', Destinazione.ScreenTip.HeaderImageName);
+    Assert.AreEqual('Testo', Destinazione.ScreenTip.Description);
+    Assert.AreEqual('printpreview', Destinazione.ScreenTip.DescriptionImageName);
+    Assert.AreEqual('Piede', Destinazione.ScreenTip.Footer);
+    Assert.AreEqual('help', Destinazione.ScreenTip.FooterImageName);
+  finally
+    Destinazione.Free;
+    Origine.Free;
+  end;
+end;
+
+procedure TTestZToolActionsProps.ScreenTip_ImageIndexByName_ListaNullaONomeAssente_MenoUno;
+var
+  Lista: TcxImageList;
+begin
+  Assert.AreEqual(-1, TzToolActionScreenTip.ImageIndexByName(nil, 'save'));
+
+  Lista := TcxImageList.Create(nil);
+  try
+    Assert.AreEqual(-1, TzToolActionScreenTip.ImageIndexByName(Lista, ''));
+    Assert.AreEqual(-1, TzToolActionScreenTip.ImageIndexByName(Lista, 'nonesiste'));
+  finally
+    Lista.Free;
   end;
 end;
 
@@ -1163,6 +1297,125 @@ begin
   // Oggi risponde «solo card» anche se la barra la nasconde in tutti e due i
   // contesti; quando il codice distingue il caso, questo test va capovolto
   Assert.AreEqual('Salva [solo card]', Voce.Description);
+end;
+
+procedure TTestZToolActionsEsecuzione.ScreenTip_BuildFromProps_CopiatoPerValore;
+var
+  Props: TzToolActionsProps;
+  Voce: TzToolActionProps;
+begin
+  Props := TzToolActionsProps.Create;
+  try
+    Voce := Props.Add;
+    Voce.Name := 'Salva';
+    Voce.SetScreenTip('Salva', 'Salva il record corrente');
+    Voce.ScreenTip.FooterImageName := 'help';
+
+    TzActionBuilder.BuildFromProps(Props, FElenco, FRadice);
+
+    Assert.AreEqual('Salva il record corrente', FElenco[0].ScreenTip.Description);
+    Assert.AreEqual('help', FElenco[0].ScreenTip.FooterImageName);
+
+    // Una modifica successiva ai dati persistenti non tocca quelli in esecuzione
+    Voce.ScreenTip.Description := 'Altro';
+    Assert.AreEqual('Salva il record corrente', FElenco[0].ScreenTip.Description);
+  finally
+    Props.Free;
+  end;
+end;
+
+procedure TTestZToolActionsEsecuzione.ScreenTip_AssignDellElenco_PassaAllaScheda;
+var
+  Vista: TzToolActions;
+begin
+  Vista := TzToolActions.Create(FRadice);
+  try
+    Vista.Add(FSalva, nil, True).ScreenTip.Description := 'Dalla vista';
+
+    // Come TzDbCardDlg.SetMasterView: la scheda copia le azioni della vista
+    FElenco.Assign(Vista);
+
+    Assert.AreEqual('Dalla vista', FElenco[0].ScreenTip.Description);
+  finally
+    Vista.Free;
+  end;
+end;
+
+procedure TTestZToolActionsEsecuzione.ScreenTip_CreateScreenTip_VuotoOSenzaAzione_Nil;
+var
+  Vuota, SenzaAzione: TzToolAction;
+begin
+  Vuota := FElenco.Add(FSalva, nil);
+  Assert.IsNull(FElenco.CreateScreenTip(Vuota, nil), 'suggerimento vuoto');
+
+  SenzaAzione := FElenco.Add(TCustomImageList(nil));
+  SenzaAzione.ScreenTip.Description := 'Testo';
+  Assert.IsNull(FElenco.CreateScreenTip(SenzaAzione, nil), 'voce senza azione');
+
+  Assert.IsNull(FElenco.CreateScreenTip(nil, nil), 'voce nulla');
+end;
+
+procedure TTestZToolActionsEsecuzione.ScreenTip_CreateScreenTip_IntestazioneVuota_PrendeLaDidascalia;
+var
+  Voce: TzToolAction;
+  Tip: TdxScreenTip;
+begin
+  FSalva.Caption := '&Salva';
+  Voce := FElenco.Add(FSalva, nil);
+  Voce.ScreenTip.Description := 'Salva il record corrente';
+  Voce.ScreenTip.Footer := 'Ctrl+S';
+
+  Tip := FElenco.CreateScreenTip(Voce, nil);
+
+  Assert.IsNotNull(Tip);
+  // Senza il segno della scorciatoia da tastiera
+  Assert.AreEqual('Salva', Tip.Header.Text);
+  Assert.AreEqual('Salva il record corrente', Tip.Description.Text);
+  Assert.AreEqual('Ctrl+S', Tip.Footer.Text);
+
+  // Con l'intestazione valorizzata vince quella
+  Voce.ScreenTip.Header := 'Salvataggio';
+  Tip := FElenco.CreateScreenTip(Voce, nil);
+  Assert.AreEqual('Salvataggio', Tip.Header.Text);
+end;
+
+procedure TTestZToolActionsEsecuzione.ScreenTip_CreateScreenTip_IconaInesistente_NessunErrore;
+var
+  Voce: TzToolAction;
+  Lista: TcxImageList;
+  Tip: TdxScreenTip;
+begin
+  Voce := FElenco.Add(FSalva, nil);
+  Voce.ScreenTip.Description := 'Testo';
+  Voce.ScreenTip.HeaderImageName := 'nonesiste';
+  Voce.ScreenTip.DescriptionImageName := 'nonesiste';
+
+  Lista := TcxImageList.Create(nil);
+  try
+    Tip := nil;
+    Assert.WillNotRaiseAny(
+      procedure
+      begin
+        Tip := FElenco.CreateScreenTip(Voce, Lista);
+      end);
+
+    Assert.IsNotNull(Tip);
+    Assert.IsTrue(Tip.Header.Glyph.Empty, 'nessuna icona');
+    Assert.IsTrue(Tip.Description.Glyph.Empty, 'nessuna icona');
+  finally
+    Lista.Free;
+  end;
+end;
+
+procedure TTestZToolActionsEsecuzione.ScreenTip_Description_AggiungeIlTesto;
+var
+  Voce: TzToolAction;
+begin
+  FSalva.Hint := '';
+  Voce := FElenco.Add(FSalva, nil);
+  Voce.ScreenTip.Description := ' Salva il record ';
+
+  Assert.AreEqual('Salva (suggerimento: Salva il record)', Voce.Description);
 end;
 
 // TTestZActionOwnerResolver

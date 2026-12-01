@@ -326,9 +326,9 @@ object zDbCard: TzDbCard
       InternalEditValue = ''
     end
     object cxBarItemCtrlType: TcxBarEditItem
-      Caption = 'zCtrlTYpe'
+      Caption = 'Tipo:      '
       Category = 0
-      Hint = 'zCtrlTYpe'
+      Hint = 'Tipo del controllo (zCtrlType)'
       Visible = ivAlways
       PropertiesClassName = 'TcxComboBoxProperties'
       Properties.Alignment.Horz = taLeftJustify
@@ -353,10 +353,10 @@ object zDbCard: TzDbCard
       Properties.EditValueFormat = cvfStatesString
       Properties.Items = <
         item
-          Caption = 'ReadOnly'
+          Caption = 'Sola lettura'
         end
         item
-          Caption = 'Required'
+          Caption = 'Obbligatorio'
         end>
       Properties.OnChange = cxBarEditItemCtrlFlagPropertiesChange
     end
@@ -529,6 +529,7 @@ object zDbCard: TzDbCard
     object dxBarButtonNewLine: TdxBarButton
       Action = NewLine
       Category = 1
+      ButtonStyle = bsChecked
     end
     object dxBarButtonSeparatore: TdxBarButton
       Action = Separatore
@@ -591,6 +592,25 @@ object zDbCard: TzDbCard
       Action = GuideGriglia
       Category = 1
       ButtonStyle = bsChecked
+    end
+    object dxBarButtonGrigliaAttiva: TdxBarButton
+      Action = GrigliaAttiva
+      Category = 1
+      ButtonStyle = bsChecked
+    end
+    object dxBarButtonAllargaRighe: TdxBarButton
+      Action = AllargaRighe
+      Category = 1
+      ButtonStyle = bsChecked
+    end
+    object dxBarButtonStessaRiga: TdxBarButton
+      Action = StessaRiga
+      Category = 1
+      ButtonStyle = bsChecked
+    end
+    object dxBarButtonTestoSolaLettura: TdxBarButton
+      Action = TestoSolaLettura
+      Category = 1
     end
     object dxBarButtonCtrlSize: TdxBarButton
       Caption = 'Size'
@@ -1006,7 +1026,16 @@ object zDbCard: TzDbCard
       ImageIndex = 346
       ShortCut = 16462
       OnExecute = NewLineExecute
-      OnUpdate = VisibleIfAdmin
+      OnUpdate = RigaUpdate
+    end
+    object StessaRiga: TAction
+      Category = 'Design'
+      Caption = 'Stessa riga'
+      Hint = 
+        'Il campo resta sulla riga del precedente anche quando andrebbe a' +
+        ' capo'
+      OnExecute = StessaRigaExecute
+      OnUpdate = RigaUpdate
     end
     object Separatore: TAction
       Category = 'Design'
@@ -1055,6 +1084,33 @@ object zDbCard: TzDbCard
       Hint = 'Mostra i bordi delle colonne della griglia in tutte le card'
       OnExecute = GuideGrigliaExecute
       OnUpdate = GuideGrigliaUpdate
+    end
+    object GrigliaAttiva: TAction
+      Category = 'Design'
+      Caption = 'Griglia a colonne'
+      Hint = 
+        'Aggancia i campi alle colonne della griglia; spenta, le larghezz' +
+        'e tornano al calcolo a caratteri'
+      OnExecute = GrigliaAttivaExecute
+      OnUpdate = GrigliaAttivaUpdate
+    end
+    object AllargaRighe: TAction
+      Category = 'Design'
+      Caption = 'Allarga le righe al bordo'
+      Hint = 
+        'Una riga quasi piena si allarga fino al bordo destro della grigl' +
+        'ia'
+      OnExecute = AllargaRigheExecute
+      OnUpdate = AllargaRigheUpdate
+    end
+    object TestoSolaLettura: TAction
+      Category = 'Design'
+      Caption = 'Testo in sola lettura'
+      Hint = 
+        'Il campo diventa una casella di testo non modificabile: per le c' +
+        'hiavi che non vanno scelte ne'#39' digitate'
+      OnExecute = TestoSolaLetturaExecute
+      OnUpdate = TestoSolaLetturaUpdate
     end
     object MostraQueryUtilizzata: TAction
       Category = 'Debug'
@@ -1175,13 +1231,33 @@ object zDbCard: TzDbCard
         ItemName = 'dxBarEditTitolo'
       end
       item
-        BeginGroup = True
         Visible = True
         ItemName = 'cxBarItemReadOnly'
       end
       item
         Visible = True
         ItemName = 'cxBarItemModifyFlags'
+      end
+      item
+        BeginGroup = True
+        Visible = True
+        ItemName = 'dxBarButtonGrigliaAttiva'
+      end
+      item
+        Visible = True
+        ItemName = 'cxBarEditItemGriglia'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButtonAllargaRighe'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButtonGuideGriglia'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButton15'
       end
       item
         BeginGroup = True
@@ -1202,25 +1278,10 @@ object zDbCard: TzDbCard
         ItemName = 'dxBarButton9'
       end
       item
-        BeginGroup = True
         Visible = True
         ItemName = 'dxBarButtonactSQL'
       end
       item
-        Visible = True
-        ItemName = 'dxBarButton15'
-      end
-      item
-        BeginGroup = True
-        Visible = True
-        ItemName = 'cxBarEditItemGriglia'
-      end
-      item
-        Visible = True
-        ItemName = 'dxBarButtonGuideGriglia'
-      end
-      item
-        BeginGroup = True
         Visible = True
         ItemName = 'dxBarButtonactPersonalizza'
       end>
@@ -1295,11 +1356,27 @@ object zDbCard: TzDbCard
       item
         BeginGroup = True
         Visible = True
-        ItemName = 'dxBarButtonNewLine'
+        ItemName = 'dxBarEditCtrlCaption'
       end
       item
         Visible = True
-        ItemName = 'dxBarButtonSeparatore'
+        ItemName = 'cxBarItemCtrlType'
+      end
+      item
+        Visible = True
+        ItemName = 'cxBarEditItemCtrlFlag'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButtonTestoSolaLettura'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarSpinEditCtrlSize'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarSpinEditCtrlLines'
       end
       item
         Visible = True
@@ -1308,29 +1385,11 @@ object zDbCard: TzDbCard
       item
         BeginGroup = True
         Visible = True
-        ItemName = 'cxBarEditItemGriglia'
+        ItemName = 'dxBarButtonNewLine'
       end
       item
         Visible = True
-        ItemName = 'dxBarButtonDistribuisciRiga'
-      end
-      item
-        Visible = True
-        ItemName = 'dxBarButtonLarghezzaPiena'
-      end
-      item
-        Visible = True
-        ItemName = 'dxBarButtonGuideGriglia'
-      end
-      item
-        BeginGroup = True
-        Visible = True
-        ItemName = 'dxBarEditCtrlCaption'
-      end
-      item
-        BeginGroup = True
-        Visible = True
-        ItemName = 'dxBarSpinEditCtrlSize'
+        ItemName = 'dxBarButtonStessaRiga'
       end
       item
         Visible = True
@@ -1338,15 +1397,16 @@ object zDbCard: TzDbCard
       end
       item
         Visible = True
-        ItemName = 'dxBarSpinEditCtrlLines'
+        ItemName = 'dxBarButtonLarghezzaPiena'
       end
       item
         Visible = True
-        ItemName = 'cxBarEditItemCtrlFlag'
+        ItemName = 'dxBarButtonDistribuisciRiga'
       end
       item
+        BeginGroup = True
         Visible = True
-        ItemName = 'cxBarItemCtrlType'
+        ItemName = 'dxBarButtonSeparatore'
       end
       item
         BeginGroup = True
@@ -1354,7 +1414,6 @@ object zDbCard: TzDbCard
         ItemName = 'dxBarButtonactPersonalizzaPickList'
       end
       item
-        BeginGroup = True
         Visible = True
         ItemName = 'dxBarButtonactInfoDebugLookup'
       end
@@ -1365,6 +1424,23 @@ object zDbCard: TzDbCard
       item
         Visible = True
         ItemName = 'dxBarButtonactNuovoLookup'
+      end
+      item
+        BeginGroup = True
+        Visible = True
+        ItemName = 'dxBarButtonGrigliaAttiva'
+      end
+      item
+        Visible = True
+        ItemName = 'cxBarEditItemGriglia'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButtonAllargaRighe'
+      end
+      item
+        Visible = True
+        ItemName = 'dxBarButtonGuideGriglia'
       end
       item
         BeginGroup = True

@@ -18,8 +18,9 @@ unit zAI.Descriptors.Builder;
 
   Entrambi convergono sulla stessa logica: per ogni TzToolActionProps si risolve
   la TCustomAction via TzActionOwnerResolver.FindAction sull'owner, da cui
-  Caption/Hint/ShortCut; la riga riassuntiva (Caption + Hint + [solo card]/
-  [solo view]) e' ricomposta dai flag in TzToolActionProps.ToolbarProps,
+  Caption/Hint/ShortCut; la riga riassuntiva (Caption + Hint + testo del
+  suggerimento esteso + [solo card]/[solo view]) e' ricomposta da
+  TzToolActionProps.ScreenTip e dai flag in TzToolActionProps.ToolbarProps,
   replicando TzToolAction.Description del runtime. I filtri si leggono dai props
   filtrabili (TzBaseFilterableComponentProps.ToolFilters).
 
@@ -83,6 +84,11 @@ begin
 
   if AAction.Hint <> '' then
     Result := Result + ' — ' + AAction.Hint;
+
+  // Come TzToolAction.Description: il testo del suggerimento esteso, quando
+  // c'e', dice a cosa serve l'azione meglio della sola didascalia
+  if Assigned(AProps) and Assigned(AProps.ScreenTip) and (Trim(AProps.ScreenTip.Description) <> '') then
+    Result := Result + ' (suggerimento: ' + Trim(AProps.ScreenTip.Description) + ')';
 
   if Assigned(AProps) and Assigned(AProps.ToolbarProps) then
   begin

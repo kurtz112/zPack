@@ -107,6 +107,7 @@ uses
   zOffice.Reports.types,
   zOffice.Reports.Variables,
   zOffice.Reports.Pipeline,
+  zOffice.Reports.Dataset,
   zOffice.Reports.JsonConfig,
   zOffice.Reports.Azioni,
   zOffice.Reports.Controller,
@@ -209,6 +210,7 @@ type
     function ParsedSharedReports: TStrings;
 
     function GetDataSet(const DatasetName: string): TzFBDataSet;
+    procedure SegnalaDataSetMancante(const DatasetName: string);
     function GetDataSetNames: string;
     function GetDataSetPipeName(const DatasetName: string): string;
 
@@ -1209,27 +1211,55 @@ begin
     frxReport.DataSet := nil;
 end;
 
+// Mantis #246 - 2026-11-18: un nome dichiarato che non e' fra i dataset registrati
+// ora risponde nil. Prima si sostituiva in silenzio con il dataset selezionato (o con
+// il primo registrato) e il documento stampava i dati di un altro dataset senza avviso.
+// Il nome vuoto resta il dataset principale: quello selezionato, o in mancanza il primo.
 function TzReportsManager.GetDataSet(const DatasetName: string): TzFBDataSet;
 var
-  DataSet: TzFBDataSet;
+  Nomi: TArray<string>;
+  NomiPipe: TArray<string>;
+  Indice: Integer;
 begin
   result := nil;
 
   if DatasetName.IsEmpty then
-    result := SelectedDataSet
-  else
-    for DataSet in FDataSets do
-      if SameText(DataSet.Name, DatasetName) or SameText(FPipeline.PipelineName(DataSet), DatasetName) then
-      begin
-        result := DataSet;
-        exit;
-      end;
-
-  if not assigned(result) then
+  begin
     result := SelectedDataSet;
 
-  if not assigned(result) and (FDataSets.Count > 0) then
-    result := FDataSets[0];
+    if not assigned(result) and (FDataSets.Count > 0) then
+      result := FDataSets[0];
+
+    exit;
+  end;
+
+  SetLength(Nomi, FDataSets.Count);
+  SetLength(NomiPipe, FDataSets.Count);
+  for Indice := 0 to FDataSets.Count - 1 do
+  begin
+    Nomi[Indice] := FDataSets[Indice].Name;
+    NomiPipe[Indice] := FPipeline.PipelineName(FDataSets[Indice]);
+  end;
+
+  Indice := TzRicercaDataSet.Trova(DatasetName, Nomi, NomiPipe);
+  if Indice >= 0 then
+    result := FDataSets[Indice];
+end;
+
+// Avviso all'utente per un dataset dichiarato dal modello (JSON o codice) che non e'
+// registrato per la videata. Il dataset non viene sostituito: il documento si prepara
+// senza, e questo messaggio dice quale nome controllare.
+procedure TzReportsManager.SegnalaDataSetMancante(const DatasetName: string);
+var
+  Registrati: TArray<string>;
+  Indice: Integer;
+begin
+  SetLength(Registrati, FDataSets.Count);
+  for Indice := 0 to FDataSets.Count - 1 do
+    Registrati[Indice] := FDataSets[Indice].Name;
+
+  SiMain.LogWarning('Dataset non trovato: ' + DatasetName);
+  ConfirmOk(TzRicercaDataSet.MessaggioMancante(DatasetName, Registrati), mtWarning);
 end;
 
 function TzReportsManager.GetDataSetNames: string;
@@ -1910,8 +1940,16 @@ begin
 end;
 
 function TzReportsManager.WithDataSet(const DatasetName: string): TzReportsManager;
+var
+  DataSet: TzFBDataSet;
 begin
-  result := WithDataSet(GetDataSet(DatasetName));
+  DataSet := GetDataSet(DatasetName);
+
+  // Mantis #246 - 2026-11-18: un nome che non esiste si segnala, non si sostituisce
+  if not assigned(DataSet) and not DatasetName.IsEmpty then
+    SegnalaDataSetMancante(DatasetName);
+
+  result := WithDataSet(DataSet);
 end;
 
 function TzReportsManager.WithMainDataSet(DataSet: TzFBDataSet): TzReportsManager;
@@ -1925,8 +1963,16 @@ begin
 end;
 
 function TzReportsManager.WithMainDataSet(const DatasetName: string): TzReportsManager;
+var
+  DataSet: TzFBDataSet;
 begin
-  result := WithMainDataSet(GetDataSet(DatasetName));
+  DataSet := GetDataSet(DatasetName);
+
+  // Mantis #246 - 2026-11-18: un nome che non esiste si segnala, non si sostituisce
+  if not assigned(DataSet) and not DatasetName.IsEmpty then
+    SegnalaDataSetMancante(DatasetName);
+
+  result := WithMainDataSet(DataSet);
 end;
 
 function TzReportsManager.RegisterReportDataSets(const ReportName: string; const DataSetNames: array of string): TzReportsManager;

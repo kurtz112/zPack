@@ -112,6 +112,19 @@ function InputDate(const ACaption, APrompt: string; var value: TDateTime; const 
 function InputCombo(const ACaption, APrompt: string; var value: string; aItems: TStrings; ImageList: TCustomImageList = nil; const MapList: boolean = True; const EditList: boolean = True; proc: TProc<TInputDialog> = nil): boolean; overload;
 function InputMemo(const ACaption, APrompt: string; value: TStrings; proc: TProc<TInputDialog> = nil): boolean;
 
+type
+  // Sollevata da Confirm quando e' attiva la modalita' non interattiva
+  EDialogoNonInterattivo = class(Exception);
+
+var
+  // ZC 17.11.2026: modalita' non interattiva (console, utilita' pianificate).
+  // Falsa di norma: le applicazioni con interfaccia non cambiano. Se vera,
+  // nessuna finestra modale di zPack deve aprirsi (un processo senza utente
+  // non la chiuderebbe mai): Confirm solleva EDialogoNonInterattivo con il
+  // testo del messaggio, zSecurityDoLogin non mostra l'accesso e restituisce
+  // falso, TzExceptionManager.ShowException scrive solo nel registro.
+  NonInterattivo: boolean = False;
+
 function Confirm(const Msg: string; AButtons: TMsgDlgButtons; const MsgDlgType: TMsgDlgType = mtCustom): TModalResult;
 procedure ConfirmOk(const Msg: string; const MsgDlgType: TMsgDlgType = mtCustom);
 function ConfirmOkCancel(const Msg: string; const MsgDlgType: TMsgDlgType = mtCustom): boolean;
@@ -908,6 +921,10 @@ var
   end;
 
 begin
+  // Senza utente il dialogo non si chiuderebbe mai: errore invece di attesa
+  if NonInterattivo then
+    raise EDialogoNonInterattivo.Create('Dialogo richiesto in modalita'' non interattiva: ' + Msg);
+
   // result := TModalResult(dxMessageDlg(Msg, MsgDlgType, AButtons, 0));
 
   dlg := dxCreateMessageDialog(Msg, MsgDlgType, AButtons, TMsgDlgBtn.FirstButton, nil, nil);

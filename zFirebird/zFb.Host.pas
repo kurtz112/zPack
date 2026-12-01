@@ -2,9 +2,16 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-13
+// Ultima modifica: 2026-11-26
 // ---------------------------------------------------------------------------
 unit zFb.Host;
+
+// Modifica (2026-11-26): IzFbSessionOpener, facoltativa accanto a IzFbHost,
+// con cui un frame chiede all'ospite di collegare una registrazione (password,
+// package META, lettura dei metadati come il comando Collega). La usa il
+// confronto per il database di dettaglio; SessionOpenerOf la cerca come
+// HostOf. IzFbHost non cambia: gli ospiti che non la implementano restano
+// validi.
 
 // Contratto fra i frame della libreria e l'applicazione che li ospita.
 //
@@ -25,6 +32,7 @@ uses
   System.SysUtils,
   System.Classes,
   zMetadata,
+  zFb.Registry,
   zFb.Session;
 
 type
@@ -42,9 +50,20 @@ type
     procedure Log(const Text: string; Level: TzFbLogLevel);
   end;
 
+  IzFbSessionOpener = interface
+    ['{4C8E2B71-9A3D-4F56-B0E2-7D19A6C3F584}']
+    // Collega la registrazione e restituisce la sua sessione, già con i
+    // metadati letti; nil se l'utente rinuncia (password non data). Un
+    // errore di collegamento esce come eccezione.
+    function OpenRegistration(Registration: TzFbDatabaseRegistration): TzFbSession;
+  end;
+
 // Ospite di un frame: il primo fra Candidate (di solito la form che contiene
 // il frame) e Application.MainForm che implementa IzFbHost; nil se nessuno.
 function HostOf(Candidate: TComponent): IzFbHost;
+
+// Come HostOf, per IzFbSessionOpener; nil se l'ospite non la implementa.
+function SessionOpenerOf(Candidate: TComponent): IzFbSessionOpener;
 
 // Nome leggibile di un tipo di oggetto, per messaggi e menu.
 function MetadataElementCaption(Kind: TMetadataElement): string;
@@ -63,6 +82,18 @@ begin
 
   if Assigned(Application) and Assigned(Application.MainForm) then
     if not Supports(Application.MainForm, IzFbHost, Result) then
+      Result := nil;
+end;
+
+function SessionOpenerOf(Candidate: TComponent): IzFbSessionOpener;
+begin
+  Result := nil;
+
+  if Assigned(Candidate) and Supports(Candidate, IzFbSessionOpener, Result) then
+    Exit;
+
+  if Assigned(Application) and Assigned(Application.MainForm) then
+    if not Supports(Application.MainForm, IzFbSessionOpener, Result) then
       Result := nil;
 end;
 
@@ -94,7 +125,7 @@ begin
     meCharacterSet:
       Result := 'set di caratteri';
     meCollation:
-      Result := 'collazione';
+      Result := 'collation';
     meUser:
       Result := 'utente';
   else

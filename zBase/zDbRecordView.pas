@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-10-27
+// Ultima modifica: 2026-11-19
 // ---------------------------------------------------------------------------
 unit zDbRecordView;
 
@@ -504,6 +504,11 @@ begin
   FLarghezzaEtichette := 0;
   FEtichetteAutomatiche := True;
   FLarghezzaPrimaDelClic := 0;
+
+  // Le righe con testo lungo (note, descrizioni) prendono l'altezza che serve alla larghezza disponibile, fino a
+  // 8 righe di testo: allargando o stringendo la vista l'altezza si adatta. Le righe con testo breve restano di una riga.
+  cxDBVerticalGrid.OptionsView.CellAutoHeight := True;
+  cxDBVerticalGrid.OptionsView.CellTextMaxLineCount := 8;
 
   FzDbRecordViewProps := TzDbRecordViewProps.Create(nil);
   FzDbRecordViewProps.Flags.OnChange := OnFlagChange;
@@ -2142,7 +2147,8 @@ var
 begin
   Testo := FLastSearch;
 
-  if not InputQuery('Trova campo', 'Etichetta del campo:', Testo) then
+  // InputString e' la finestra di zMsg col tema dell'applicazione (InputQuery della VCL e' una finestra di sistema senza tema)
+  if not InputString('Trova campo', 'Etichetta del campo:', Testo) then
     Exit;
 
   Testo := Trim(Testo);

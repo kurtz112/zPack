@@ -270,6 +270,27 @@ begin
   CalculatingFooterValues := true;
   try
     Storage.zDbViewProps.Columns.AssignFromGridColumns(DataController.idDataSet, View, Storage.ViewID);
+
+    // ZC 28.11.2026: i subtotali di gruppo (GroupFooterKind) li calcola la
+    // griglia, ma senza formato uscivano col valore grezzo (175000,01 invece
+    // di € 175.000,01). Adottano il DisplayFormat del campo numerico come il
+    // totale generale; prima del controllo HasFooter, perche' una vista puo'
+    // avere subtotali di gruppo senza totale generale.
+    for i := 0 to View.DataController.Summary.DefaultGroupSummaryItems.Count - 1 do
+    begin
+      if not (View.DataController.Summary.DefaultGroupSummaryItems[i].ItemLink is TcxGridDBColumn) then
+        Continue;
+
+      Column := TcxGridDBColumn(View.DataController.Summary.DefaultGroupSummaryItems[i].ItemLink);
+      if not (Column.DataBinding.Field is TNumericField) then
+        Continue;
+
+      NumericField := Column.DataBinding.Field as TNumericField;
+      if not NumericField.DisplayFormat.isEmpty then
+        if View.DataController.Summary.DefaultGroupSummaryItems[i].Format <> NumericField.DisplayFormat then
+          View.DataController.Summary.DefaultGroupSummaryItems[i].Format := NumericField.DisplayFormat;
+    end;
+
     if not Storage.zDbViewProps.Columns.HasFooter then
       Exit;
 

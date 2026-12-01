@@ -12,7 +12,8 @@
 // OBJ_FILES_MAIL_E_MESSAGGI_RICEVUTA_ADD. Il log passa da OnLogRequest/OnLogResponse.
 //
 // Parametri di configurazione (OBJ_FILES_MAIL_E_MESSAGGI_CONFIG_PARAMETRI):
-// SMTP_HOST, SMTP_PORT (default 465), SMTP_SSL (S/N, default S),
+// SMTP_HOST, SMTP_PORT (default 465), SMTP_SSL (S/N/I/E/R, default S: sulla
+// 587 STARTTLS, altrove TLS implicito; vedi ModalitaTlsSmtp in zNet.Tls),
 // SMTP_SSL_VERSIONE (default TLSv1_2), SMTP_AUTENTICAZIONE (default LOGIN)
 // IMAP_HOST, IMAP_PORT (default 993), IMAP_SSL (S/N, default S),
 // IMAP_CARTELLA (default INBOX)
@@ -61,11 +62,12 @@ type
 
     function CostruisciSmtpParams: TSMTPServerParams;
     function CreaImap: TIdIMAP4;
-
-    // estrae i dati della ricevuta da un messaggio della casella;
-    // False = il messaggio non e' una ricevuta PEC (o non e' definitiva)
-    function EstraiRicevuta(IdMessage: TIdMessage; out Ricevuta: TzMessaggioRicevuta): Boolean;
   public
+    // estrae i dati della ricevuta da un messaggio della casella;
+    // False = il messaggio non e' una ricevuta PEC (o non e' definitiva).
+    // Pubblica per i test automatici sulle .eml delle ricevute, senza IMAP.
+    function EstraiRicevuta(IdMessage: TIdMessage; out Ricevuta: TzMessaggioRicevuta): Boolean;
+
     function Nome: string; override;
     function Funzionalita: TzMessaggioFunzionalitaSet; override;
     procedure TestConnessione; override;
@@ -100,6 +102,14 @@ begin
   if fine < 0 then
     exit;
   result := Xml.Substring(inizio + 1, fine - inizio - 1).Trim;
+end;
+
+// ZC 19.11.2026: daticert.xml scrive il Message-ID con le entita' XML
+// (&lt;...&gt;): senza decodifica non coincide con quello registrato all'invio
+function DecodificaEntitaXml(const Testo: string): string;
+begin
+  result := Testo.Replace('&lt;', '<').Replace('&gt;', '>').Replace('&quot;', '"')
+    .Replace('&apos;', '''').Replace('&amp;', '&');
 end;
 
 // estrae il valore di un attributo dal primo tag richiesto
@@ -151,6 +161,23 @@ begin
   result := StrToIntDef(FConfigurazione.Parametro(Chiave, Default.ToString), Default);
 end;
 
+// ZC 19.11.2026: TzOfficeMailWriter capisce solo i codici delle procedure SQL
+// (N = nessuna, D = AUTH LOGIN predefinita, S = SASL); il parametro
+// SMTP_AUTENTICAZIONE porta invece un nome (LOGIN, PLAIN...). Prima il nome
+// veniva letto come "nessuna autenticazione" e il server rifiutava il
+// destinatario (Recipient address rejected: Access denied).
+function CodiceAutenticazioneSmtp(const Valore: string): string;
+begin
+  if MatchText(Valore.Trim, ['N', 'NESSUNA', 'NONE']) then
+    result := 'N'
+  else
+    if MatchText(Valore.Trim, ['S', 'SASL', 'PLAIN']) then
+      result := 'S'
+    else
+      // LOGIN, D, DEFAULT e qualunque altro valore: AUTH LOGIN
+      result := 'D';
+end;
+
 function TzMessaggioSmtpProvider.CostruisciSmtpParams: TSMTPServerParams;
 begin
   result.Init;
@@ -160,11 +187,14 @@ begin
   result.Port := ParametroIntero('SMTP_PORT', 465);
   result.UserName := FConfigurazione.Utente;
   result.Password := FConfigurazione.Password;
-  result.AuthenticationType := FConfigurazione.Parametro('SMTP_AUTENTICAZIONE', 'LOGIN');
-  // codici delle procedure SQL: 'I' = TLS implicito (porta 465), 'N' = nessuno.
-  // Prima venivano passati i nomi Indy, che il traduttore non riconosceva
-  // e riconduceva a 'nessun TLS'.
-  result.Ssl := IfThen(ParametroBoolean('SMTP_SSL', True), 'I', 'N');
+  result.AuthenticationType := CodiceAutenticazioneSmtp(FConfigurazione.Parametro('SMTP_AUTENTICAZIONE', 'LOGIN'));
+  // codici delle procedure SQL: 'I' = TLS implicito (porta 465), 'E' = STARTTLS
+  // (porta 587), 'R' = STARTTLS obbligatorio, 'N' = nessuno. Con SMTP_SSL = 'S'
+  // la modalita' si sceglie dalla porta (ModalitaTlsSmtp): sulla 587 il server
+  // parte in chiaro e va portato in TLS con STARTTLS, il TLS implicito lo fa
+  // fallire. Prima venivano passati i nomi Indy, che il traduttore non
+  // riconosceva e riconduceva a 'nessun TLS'.
+  result.Ssl := ModalitaTlsSmtp(FConfigurazione.Parametro('SMTP_SSL', 'S'), result.Port);
   result.Ssl_Ver := FConfigurazione.Parametro('SMTP_SSL_VERSIONE', 'TLSv1_2');
 
   if result.Host.IsEmpty then
@@ -293,8 +323,11 @@ begin
   tipoRicevuta := IdMessage.Headers.Values['X-Ricevuta'].Trim.ToLower;
   riferimento := IdMessage.Headers.Values['X-Riferimento-Message-ID'].Trim;
 
-  // fallback: daticert.xml allegato alla ricevuta
-  if tipoRicevuta.IsEmpty or riferimento.IsEmpty then
+  // daticert.xml allegato alla ricevuta: fallback per tipo e riferimento e, sempre,
+  // fonte dell'indirizzo del destinatario (ZC 19.11.2026: prima si leggeva solo
+  // senza gli header X-, e la ricevuta di consegna registrava come destinatario
+  // il mittente, cioe' il campo To della ricevuta)
+  begin
     for indiceParte := 0 to IdMessage.MessageParts.Count - 1 do
     begin
       parte := IdMessage.MessageParts.Items[indiceParte];
@@ -312,12 +345,15 @@ begin
           if tipoRicevuta.IsEmpty then
             tipoRicevuta := AttributoTag(datiCert, 'postacert', 'tipo').ToLower;
           if riferimento.IsEmpty then
-            riferimento := ContenutoTag(datiCert, 'msgid');
+            riferimento := DecodificaEntitaXml(ContenutoTag(datiCert, 'msgid'));
           if Ricevuta.IndirizzoDestinatario.IsEmpty then
             Ricevuta.IndirizzoDestinatario := ContenutoTag(datiCert, 'consegna');
+          if Ricevuta.IndirizzoDestinatario.IsEmpty then
+            Ricevuta.IndirizzoDestinatario := ContenutoTag(datiCert, 'destinatari');
           break;
         end;
     end;
+  end;
 
   if tipoRicevuta.IsEmpty or riferimento.IsEmpty then
     exit; // non e' una ricevuta PEC

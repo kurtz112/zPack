@@ -43,7 +43,9 @@ Se il campo ha un livello esplicito, quello è il risultato anche quando è **pi
 - **Allora** il risultato è `slSpecial`
 
 ## ZBASE-GDP-004 Minore età
-Se il contesto del record ha `IsMinor` vero, il livello ottenuto dalle regole precedenti sale ad **almeno** `slRedacted`, anche per un campo dichiarato non sensibile (DIV-GDP-1); `slSpecial` resta `slSpecial`. È l'unica regola che sta sopra al livello esplicito, perché la tutela dei minori è un obbligo di legge.
+Se il contesto del record ha `IsMinor` vero, il livello ottenuto dalle regole precedenti sale ad **almeno** `slRedacted`, anche per un campo dichiarato non sensibile (`slNone`: identificativi, codici, date tecniche, descrizioni di corso); `slSpecial` resta `slSpecial`. È l'unica regola che sta sopra al livello esplicito, perché la tutela dei minori è un obbligo di legge.
+
+**È voluto che l'innalzamento riguardi ogni campo** (decisione dell'utente, 2026-11-18), non solo i dati personali. Con la politica `ddMasked` l'assistente riceve quindi solo `[omesso]` per qualunque campo di un record di un minore, anche non personale, e non risponde su quel record: si accetta, per la tutela dei minori. I commenti della unit che parlano di «dati personali» o di «campo esplicitamente più basso» vanno letti alla luce di questa regola; la regola non va limitata ai campi non `slNone`. Prima era la divergenza DIV-GDP-1, tolta.
 
 ### Scenario: dato non sensibile di un minore
 - **Dato** un campo dichiarato `slNone` e un record con `IsMinor` vero
@@ -82,6 +84,5 @@ Punti in cui il codice di oggi non fa ciò che chiaramente dovrebbe, o in cui un
 
 | Codice | Divergenza | Conseguenza |
 |---|---|---|
-| DIV-GDP-1 🟡 (dedotta) | Due commenti della unit si contraddicono: l'intestazione dice che la minore età innalza ad almeno `slRedacted` «anche un campo esplicitamente piu' basso», mentre il commento di `TGdprRecordContext` dice che innalza «i dati personali». Il codice innalza **ogni** campo, compresi quelli dichiarati `slNone` (identificativi, codici, date tecniche, descrizioni di corso) | Con la politica `ddMasked` (con `ddFull` tutto resta in chiaro) per un record di un minore l'assistente riceve solo `[omesso]` anche per i dati che non riguardano la persona, e non può rispondere su nulla di quel record; se l'intento era proteggere solo i dati personali, la regola va limitata ai campi non dichiarati `slNone` |
 | DIV-GDP-2 🟢 | `IsLegalEntity` viene impostato da Gesty ma `Classify` lo ignora (il commento lo dichiara «predisposto») | Chi legge `Gesty.AI.Resolvers` può credere che un dato d'impresa sia trattato in modo meno restrittivo: non lo è |
 | DIV-GDP-3 🟢 | L'intestazione elenca come «prerequisiti da fare» `HasSensitivity` e `Sensitivity` in `TzDomain` e nel caricamento del dizionario, che oggi esistono (`zSystem`, `zMetadata`, `zMetadata.Loader`); i commenti sono fra parentesi graffe, contro la regola di stile del progetto | Commento superato che fa pensare a un lavoro ancora aperto |

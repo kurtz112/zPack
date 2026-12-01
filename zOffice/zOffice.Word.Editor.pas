@@ -793,6 +793,7 @@ uses
   zRestrictions.Types,
   zOffice.Word.Form,
   zOffice.Word.MailMerge,
+  zOffice.Reports.ActionsBarHelper, // IconeGrandiDaAzioni
   zMsg,
   zOffice,
   zOffice.Word.Utils;
@@ -818,6 +819,9 @@ constructor TzViewerWordEditor.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // pulsanti grandi a 32 px come in zOffice.Word.Form: AgganciaImmagini
+  // assegna LargeImages alla lista da 16 px, IconeGrandiDaAzioni la toglie
+  IconeGrandiDaAzioni(dxBarManager);
   FParams.Init;
 
   FFragmentInfos := TObjectList<TFragmentInfo>.Create(true);

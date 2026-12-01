@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-03
+// Ultima modifica: 2026-11-25
 // ---------------------------------------------------------------------------
 
 // ***************************************************************************
@@ -804,12 +804,77 @@ begin
     Result := False;
 end;
 
+// Il testo scritto per una casella di spunta (o un interruttore) nel valore
+// proprio della casella: ValueChecked o ValueUnchecked delle Properties se ci
+// sono (sui campi stringa del dominio SI_NO zDX mette "S" e "N"), altrimenti
+// True o False. Riconosce, senza badare alle maiuscole, 1 e 0, true e false,
+// si, sì e no, vero e falso, e il valore esatto di ValueChecked e
+// ValueUnchecked. Ogni altro testo e' un errore: assegnato cosi' com'e'
+// lascerebbe la casella DevExpress indeterminata (cxCheckBox confronta il
+// valore con ValueChecked e ValueUnchecked con VarEqualsExact, quindi "true"
+// non e' True) e toglierebbe in silenzio la spunta a una TCheckBox.
+function ValoreSpunta(Componente: TComponent; Proprieta: TObject; const Testo: string): Variant;
+const
+  Veri: array [0 .. 4] of string = ('1', 'true', 'si', 'sì', 'vero');
+  Falsi: array [0 .. 3] of string = ('0', 'false', 'no', 'falso');
+var
+  Pulito: string;
+  ValoreSpuntato: Variant;
+  ValoreNonSpuntato: Variant;
+  Propri: string;
+begin
+  Pulito := Trim(Testo);
+  ValoreSpuntato := Null;
+  ValoreNonSpuntato := Null;
+  if Proprieta <> nil then
+  begin
+    ValoreSpuntato := LeggiVariant(Proprieta, 'ValueChecked');
+    ValoreNonSpuntato := LeggiVariant(Proprieta, 'ValueUnchecked');
+  end;
+
+  // il valore proprio della casella scritto com'e' (es. "S" o "N")
+  if not VarIsNull(ValoreSpuntato) and (Pulito <> '') and SameText(VarToStr(ValoreSpuntato), Pulito) then
+    Exit(ValoreSpuntato);
+  if not VarIsNull(ValoreNonSpuntato) and (Pulito <> '') and SameText(VarToStr(ValoreNonSpuntato), Pulito) then
+    Exit(ValoreNonSpuntato);
+
+  if MatchText(Pulito, Veri) then
+  begin
+    if VarIsNull(ValoreSpuntato) then
+      Result := True
+    else
+      Result := ValoreSpuntato;
+    Exit;
+  end;
+  if MatchText(Pulito, Falsi) then
+  begin
+    if VarIsNull(ValoreNonSpuntato) then
+      Result := False
+    else
+      Result := ValoreNonSpuntato;
+    Exit;
+  end;
+
+  Propri := '';
+  if not VarIsNull(ValoreSpuntato) and not VarIsNull(ValoreNonSpuntato) then
+    Propri := Format(', oppure "%s" o "%s"', [VarToStr(ValoreSpuntato), VarToStr(ValoreNonSpuntato)]);
+  raise ESonda.CreateFmt('"%s" non e'' un valore per la casella di spunta %s: scrivi true o false, 1 o 0, si o no, vero o falso%s.',
+    [Testo, IndirizzoDi(Componente), Propri]);
+end;
+
+// Una casella di spunta o un interruttore DevExpress (TcxCheckBox,
+// TcxDBCheckBox, TdxToggleSwitch, TdxDBToggleSwitch): il nome della classe
+// basta, come per le caselle delle barre. TcxCheckComboBox e TcxCheckListBox
+// non contengono "CheckBox" nel nome e restano fuori.
+function CasellaDiSpunta(Componente: TObject): Boolean;
+begin
+  Result := ContainsText(Componente.ClassName, 'CheckBox') or ContainsText(Componente.ClassName, 'ToggleSwitch');
+end;
+
 // Il testo scritto dall'utente nel tipo che la casella si aspetta: il valore
 // di un elemento della tendina (cercato per descrizione o per valore), una
 // data, un numero, vero o falso per una casella di spunta.
 function ConvertiValoreVoce(Voce: TComponent; Editor: TObject; const Testo: string): Variant;
-const
-  Veri: array [0 .. 4] of string = ('1', 'true', 'si', 'sì', 'vero');
 var
   Elementi: TCollection;
   Indice: Integer;
@@ -842,16 +907,8 @@ begin
   end;
 
   NomeEditor := Editor.ClassName;
-  if ContainsText(NomeEditor, 'CheckBox') then
-  begin
-    if MatchText(Testo, Veri) then
-      Result := LeggiVariant(Editor, 'ValueChecked')
-    else
-      Result := LeggiVariant(Editor, 'ValueUnchecked');
-    if VarIsNull(Result) then
-      Result := MatchText(Testo, Veri);
-    Exit;
-  end;
+  if CasellaDiSpunta(Editor) then
+    Exit(ValoreSpunta(Voce, Editor, Testo));
 
   if ContainsText(NomeEditor, 'DateEdit') or ContainsText(NomeEditor, 'TimeEdit') then
   begin
@@ -1367,6 +1424,37 @@ begin
   Result := TDataSource(Origine).DataSet.FindField(NomeCampo);
 end;
 
+// Scrive una casella di spunta o un interruttore DevExpress: il testo diventa
+// il valore proprio della casella (ValoreSpunta), poi EditValue e
+// PostEditValue come nel ramo generico. Se la casella e' legata a un campo si
+// controlla che il valore sia arrivato nel dataset.
+function ImpostaCasellaDiSpunta(Componente: TComponent; const Valore: string): string;
+var
+  Proprieta: TObject;
+  Nuovo: Variant;
+  Contesto: TRttiContext;
+  ProprietaValore: TRttiProperty;
+  CampoDataSet: TField;
+begin
+  Proprieta := LeggiOggetto(Componente, 'ActiveProperties');
+  if Proprieta = nil then
+    Proprieta := LeggiOggetto(Componente, 'Properties');
+  Nuovo := ValoreSpunta(Componente, Proprieta, Valore);
+
+  ProprietaValore := Contesto.GetType(Componente.ClassType).GetProperty('EditValue');
+  if (ProprietaValore = nil) or not ProprietaValore.IsWritable then
+    raise ESonda.CreateFmt('Non so scrivere il valore di %s (%s).', [IndirizzoDi(Componente), Componente.ClassName]);
+  ProprietaValore.SetValue(Componente, TValue.From<Variant>(Nuovo));
+  InvocaSenzaParametri(Componente, 'PostEditValue');
+
+  Result := Format('%s = %s', [IndirizzoDi(Componente), VarToStr(LeggiVariant(Componente, 'EditValue'))]);
+  CampoDataSet := CampoCollegato(Componente);
+  if (CampoDataSet <> nil) and not SameText(CampoDataSet.AsString, VarToStr(Nuovo)) then
+    Result := Result + Format(' ATTENZIONE: il campo %s del dataset vale "%s", non "%s": ' +
+      'la casella e'' stata impostata ma il valore non e'' arrivato nel dataset (nessun evento da utente).',
+      [CampoDataSet.FieldName, CampoDataSet.AsString, VarToStr(Nuovo)]);
+end;
+
 function ImpostaValore(Componente: TComponent; const Campo, Valore: string): string;
 var
   DataSet: TDataSet;
@@ -1395,9 +1483,14 @@ begin
     Exit(ImpostaVoceBarra(Componente, Valore));
   if Componente is TCheckBox then
   begin
-    TCheckBox(Componente).Checked := MatchText(Valore, ['1', 'true', 'si', 'sì', 'vero']);
+    TCheckBox(Componente).Checked := ValoreSpunta(Componente, nil, Valore);
     Exit(Format('%s = %s', [IndirizzoDi(Componente), BoolToStr(TCheckBox(Componente).Checked, True)]));
   end;
+  // caselle di spunta e interruttori DevExpress: il testo va tradotto nel
+  // valore proprio della casella (True o "S"...), altrimenti EditValue riceve
+  // un testo che non combacia e la casella resta indeterminata
+  if CasellaDiSpunta(Componente) then
+    Exit(ImpostaCasellaDiSpunta(Componente, Valore));
   // editor VCL e DevExpress: EditValue per i cx, Text per gli altri
   if ImpostaProprietaTesto(Componente, 'EditValue', Valore) or ImpostaProprietaTesto(Componente, 'Text', Valore) then
   begin

@@ -1,8 +1,8 @@
 ---
 area: Punto di ingresso di zOffice
 progetto: zOffice
-aggiornato: 2026-11-02
-rilascio: OUT/20261101-specifiche-vive-utilita-zpack/010
+aggiornato: 2026-11-25
+rilascio: OUT/20261125-attivita-rinviate-veloci/003
 ---
 
 # Punto di ingresso di zOffice
@@ -114,7 +114,7 @@ I visualizzatori `Pdf`, `Image`, `SynEdit`, `Word` ed `Excel` caricano il file s
 - **Allora** si apre il visualizzatore PDF senza documento e senza avviso
 
 ## ZOFF-OFF-006 Parametri SMTP globali
-La variabile `zOffice.SMTPServerParams` è inizializzata con `Init` all'avvio (porta -1, nessuna autenticazione impostata, `ssl` `N`: vedi ZOFF-MAI-001) e non vale niente finché l'applicazione non la riempie. `CheckSMTPServerParams` solleva `Exception('Parametri SMTP non configurati.')` se `SMTPServerParams.IsValid` è falso e non fa niente altrimenti. Le procedure `SendMail`, `WriteMail` e `ViewFileMail` non leggono la variabile: usano il parametro che ricevono. Gesty e zTicser la riempiono all'accesso (`InitSMTPServerDefault`, stored procedure `SMTP_PARAMS_DEFAULT`) e le procedure di Gesty che compongono una mail (`dmAttrezzature`, `dmFrontOffice`, `dmOrientamento`, `dmRisorse`) chiamano `CheckSMTPServerParams` prima di `WriteMail`. WT non la riempie mai: i suoi moduli (`dmGeDoEmail`, `dmRichieste`) e quelli di Gesty che scelgono un account diverso (`dmRiunioni`, `dmScheduler.Tools`, `WizInserimentoIncaricoDM`, e `zSystem` per il codice OTP) dichiarano una variabile locale con lo stesso nome `SMTPServerParams`, che nasconde il globale, e passano quella.
+La variabile `zOffice.SMTPServerParams` è inizializzata con `Init` all'avvio (porta -1, nessuna autenticazione impostata, `ssl` `N`: vedi ZOFF-MAI-001) e non vale niente finché l'applicazione non la riempie. `CheckSMTPServerParams` solleva `Exception('Parametri SMTP non configurati.')` se `SMTPServerParams.IsValid` è falso e non fa niente altrimenti. Le procedure `SendMail`, `WriteMail` e `ViewFileMail` non leggono la variabile: usano il parametro che ricevono. Gesty e zTicser la riempiono all'accesso (`InitSMTPServerDefault`, stored procedure `SMTP_PARAMS_DEFAULT`) e le procedure di Gesty che compongono una mail (`dmAttrezzature`, `dmFrontOffice`, `dmOrientamento`, `dmRisorse`) chiamano `CheckSMTPServerParams` prima di `WriteMail`. WT la riempie all'avvio in `TConfig.InitSMTPServerParams` con gli stessi parametri del server dell'assistenza (campi `SMTP_*` di `CONFIG`), perché in WT il server generico e quello dell'assistenza coincidono. Alcuni moduli di WT (`dmGeDoEmail`, `dmRichieste`) e quelli di Gesty che scelgono un account diverso (`dmRiunioni`, `dmScheduler.Tools`, `WizInserimentoIncaricoDM`, e `zSystem` per il codice OTP) dichiarano una variabile locale con lo stesso nome `SMTPServerParams`, che nasconde il globale, e passano quella.
 
 ### Scenario: parametri non configurati
 - **Dato** `SMTPServerParams` appena inizializzato
@@ -140,7 +140,6 @@ Le divergenze seguenti si decidono nella voce R-213 di `Attivita Rinviate.md`; q
 | Codice | Divergenza | Conseguenza |
 |---|---|---|
 | DIV-OFF-1 ✅ (corretta nel rilascio 010: `ViewFile` apre questi tipi con il programma di sistema) | `ViewFile` ignorava in silenzio i file di tipo non riconosciuto (`ftNone`) e quelli con estensione non elencata, come `.zip`, `.msg`, `.gif`, `.htm`, `.log` | un doppio clic su un allegato di questi tipi, dalla finestra di composizione o dalla lettura di un messaggio, sembra non fare niente: nessun avviso e nessuna apertura con il programma di sistema |
-| DIV-OFF-2 🟡 (dedotta; difetto di WT, annotato come R-217: WT deve valorizzare `SMTPServerParams`, zOffice non si tocca) | `ViewFile` per i `.eml` passa la variabile globale `SMTPServerParams`, che in WT non viene mai valorizzata (la riempiono solo Gesty e zTicser); in WT e in parte di Gesty diverse variabili locali con lo stesso nome nascondono il globale | in WT l'apertura di un `.eml` con `ViewFile` o dal visualizzatore multiplo mostra il messaggio, ma risposta e inoltro partono con parametri non validi e non si possono inviare; il nome uguale rende facile sbagliare quale dei due si sta usando |
 | DIV-OFF-3 ✅ (corretta nel rilascio 010: formato `Undefined`) | `ViewFileWord(nome, soloLettura)` preparava `TWordParams` con formato `OpenXML` fisso, e il visualizzatore carica con `LoadDocument(nome, OpenXML)`, mentre `FromFileName` manda a Word anche `.doc` e `.rtf`; il riquadro del visualizzatore multiplo usa invece `Undefined` (formato rilevato dal contenuto) | l'apertura con `ViewFile` di un `.doc` o `.rtf` può fallire o mostrare un documento illeggibile, mentre nello stesso file aperto dal riquadro funziona; manca una prova eseguita |
 | DIV-OFF-4 🟢 (dedotta) | `ViewFile` non passa `soloLettura` a `ViewFileImage`, e il visualizzatore delle immagini, anche quando riceve il parametro, non lo usa (`ShowFile` carica il file e mostra la finestra senza assegnare `ReadOnly`) | l'immagine si può tagliare, incollare o cancellare nella finestra anche quando il chiamante ha chiesto la sola lettura; il file su disco non cambia se non con «Salva con nome» |
 | DIV-OFF-5 🟢 (dedotta) | per file mancante i visualizzatori mostrano una finestra vuota senza segnalare l'errore (ZOFF-OFF-005) | un percorso sbagliato passa inosservato; chi vuole l'avviso deve controllare `FileExists` prima |

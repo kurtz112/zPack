@@ -50,6 +50,8 @@ type
   private
     FImageIndex: Integer;
     FLoading: Boolean;
+    // ZC 18.11.2026 (R-201, DIV-COL-1): vero dopo una lettura da un flusso non vuoto
+    FLoadedFromStream: Boolean;
     FMaster: TzCollectionItem;
     FName: string;
     FNameDuplicates: TNameDuplicates;
@@ -106,6 +108,10 @@ type
     // ZC 12.11.2026: vero durante LoadFromStream; ValidateName non controlla,
     // perche' un dizionario che ha gia' nomi doppi deve potersi aprire
     property Loading: Boolean read FLoading;
+    // ZC 18.11.2026 (R-201, DIV-COL-1): vero se la collezione e' stata riempita leggendo un
+    // flusso non vuoto (l'archivio LZ): da quel momento, se resta vuota, e' vuota per scelta
+    // e va salvata vuota; una collezione mai letta e vuota potrebbe essere una lettura fallita
+    property LoadedFromStream: Boolean read FLoadedFromStream;
     function Join(Detail: TzCustomCollection; JoinOperator: TJoinOperator = joIntersect): TzCollectionItemDynArray;
 
     procedure FillTreeList(MasterNode: TcxTreeListNode); virtual;
@@ -1227,6 +1233,7 @@ begin
   inherited Create(ItemClass);
   // FSorted := False; //ZZ 29.04.2017
   FLoading := False;
+  FLoadedFromStream := False;
   FSorted := aSorted; // ZZ 09.05.2017 da fare solo sui domini
   FSorting := False;
   FNameDuplicates := ndAllow;
@@ -1530,6 +1537,9 @@ begin
   finally
     FLoading := False;
   end;
+
+  // ZC 18.11.2026 (R-201, DIV-COL-1): la lettura e' riuscita (se solleva, non si arriva qui)
+  FLoadedFromStream := True;
 
   CollectionLoaded;
 
@@ -2211,7 +2221,11 @@ procedure TZipper.SaveCollection(Collection: TzCustomCollection; aFileName: stri
 begin
   try
     // ZZ 23.02.2016 Tentativo di evitare la rottura dell'lz
-    if Collection.count = 0 then
+    // ZC 18.11.2026 (R-201, DIV-COL-1): il controllo protegge dal salvare vuota una collezione la cui
+    // lettura e' fallita o mai avvenuta (si perderebbe il contenuto dell'archivio), ma impediva anche
+    // di salvare una collezione svuotata di proposito: gli elementi eliminati ricomparivano al
+    // caricamento successivo. Ora una collezione vuota si salva se e' stata letta dall'archivio.
+    if (Collection.count = 0) and not Collection.LoadedFromStream then
       exit;
 
     SyncOneFormat(pfJSON, zCollectionPersistence.WriteJSON);

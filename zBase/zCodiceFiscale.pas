@@ -204,6 +204,29 @@ begin
   Result := T;
 end;
 
+// Una lettera accentata vale come la vocale senza accento (DIV-CF-3);
+// le altre lettere non latine restano e il filtro A-Z poi le scarta.
+function VocaliSenzaAccento(const Testo: string): string;
+var
+  I: Integer;
+begin
+  Result := Testo;
+
+  for I := 1 to Length(Result) do
+    case Result[I] of
+      #$00C0 .. #$00C5, #$00E0 .. #$00E5:
+        Result[I] := 'A';
+      #$00C8 .. #$00CB, #$00E8 .. #$00EB:
+        Result[I] := 'E';
+      #$00CC .. #$00CF, #$00EC .. #$00EF:
+        Result[I] := 'I';
+      #$00D2 .. #$00D6, #$00F2 .. #$00F6:
+        Result[I] := 'O';
+      #$00D9 .. #$00DC, #$00F9 .. #$00FC:
+        Result[I] := 'U';
+    end;
+end;
+
 function CalcolaCodiceControllo(CodiceFiscale: string): Char;
 var
   I, crc: Integer;
@@ -211,6 +234,10 @@ begin
   Result := #0;
 
   crc := 0;
+
+  // Le tabelle dei valori conoscono solo le lettere maiuscole: senza questo passaggio
+  // un codice scritto in minuscolo dava un controllo sbagliato (DIV-CF-1)
+  CodiceFiscale := UpperCase(CodiceFiscale);
 
   for I := 1 to Length(CodiceFiscale) do
   begin
@@ -280,8 +307,8 @@ begin
   if SameText(Sesso, 'F') then
     Giorno := Giorno + 40;
 
-  tmpCognome := FiltraStringa(UpperCase(Trim(Cognome)), ['A' .. 'Z']);
-  tmpNome := FiltraStringa(UpperCase(Trim(Nome)), ['A' .. 'Z']);
+  tmpCognome := FiltraStringa(UpperCase(VocaliSenzaAccento(Trim(Cognome))), ['A' .. 'Z']);
+  tmpNome := FiltraStringa(UpperCase(VocaliSenzaAccento(Trim(Nome))), ['A' .. 'Z']);
 
   ConsonantiCognome := FiltraStringa(tmpCognome, InsiemeConsonanti);
   ConsonantiNome := FiltraStringa(tmpNome, InsiemeConsonanti);
@@ -389,7 +416,8 @@ begin
     Exit;
   end;
 
-  S := S.Replace('IT', '').Trim;
+  // il prefisso IT si toglie anche scritto in minuscolo (DIV-CF-5)
+  S := S.Replace('IT', '', [rfReplaceAll, rfIgnoreCase]).Trim;
 
   if Length(S) <> 11 then
     Exit;

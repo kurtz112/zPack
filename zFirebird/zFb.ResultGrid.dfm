@@ -22,7 +22,6 @@ object SqlResultGrid: TzSqlResultGrid
     object GridView: TcxGridDBTableView
       OnCellDblClick = GridViewCellDblClick
       DataController.DataSource = DataSource
-      FilterRow.Visible = True
       OptionsBehavior.CellHints = True
       OptionsBehavior.IncSearch = True
       OptionsData.Deleting = False
@@ -75,12 +74,16 @@ object SqlResultGrid: TzSqlResultGrid
     end
     object actCopiaCella: TAction
       Caption = 'Copia cella'
-      Hint = 'Copia negli appunti il contenuto della cella'
+      Hint =
+        'Copia negli appunti la cella; con pi'#249' righe selezionate, la stess' +
+        'a colonna di tutte, una per riga'
       OnExecute = actCopiaCellaExecute
     end
     object actCopiaRiga: TAction
       Caption = 'Copia riga'
-      Hint = 'Copia negli appunti la riga, colonne separate da tabulazione'
+      Hint =
+        'Copia negli appunti la riga, o tutte le righe selezionate, colonne' +
+        ' separate da tabulazione'
       OnExecute = actCopiaRigaExecute
     end
     object actImpostaNull: TAction
@@ -114,7 +117,7 @@ object SqlResultGrid: TzSqlResultGrid
       OnExecute = actEsportaHtmlExecute
     end
   end
-  object SaveDialog: TSaveDialog
+  object SaveDialog: TdxSaveFileDialog
     Options = [ofOverwritePrompt, ofHideReadOnly, ofEnableSizing]
     Left = 48
     Top = 200

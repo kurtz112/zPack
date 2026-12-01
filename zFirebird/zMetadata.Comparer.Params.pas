@@ -2,18 +2,30 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-14
+// Ultima modifica: 2026-11-26
 // ---------------------------------------------------------------------------
 unit zMetadata.Comparer.Params;
 
 // Parametri del confronto dei metadati (zMetadata.Comparer): quali blocchi
 // di istruzioni generare, divisi in create, alter, drop e nei due gruppi che
-// riscrivono tutto il dettaglio o tutto il master. Classi pubblicate, cosi'
+// riscrivono tutto il dettaglio o tutto il master. Classi pubblicate, così
 // si mostrano in un ispettore (TcxRTTIInspector di zFb.CompareFrame).
 //
 // Dal 2026-11-14 sta in zPack\zFirebird. Select([ddlAlter]) accende anche
 // funzioni, procedure, viste, trigger e package, che il confronto ora sa
 // modificare con zMetadata.Alter (prima erano spenti: non erano fatti).
+//
+// Dal 2026-11-26 (fase 3 del compare completo di zFbExpert) Alter ha
+// TablePositions: le posizioni delle colonne delle tabelle, riscritte da 1
+// a N quando l'ordine del dettaglio non e' quello del master.
+//
+// Dal 2026-11-26 (fase 4) Add, Alter e Drop hanno Exceptions. Drop.Exceptions
+// resta spento anche con Select([ddlDrop]): un'eccezione ancora usata da una
+// procedura del dettaglio non si puo' eliminare, e lo script si fermerebbe.
+//
+// Dal 2026-11-26 (fase 6) Alter ha Dependencies: gli oggetti del dettaglio
+// che dipendono da quelli da modificare o eliminare si svuotano in testa allo
+// script e si rimettono in fondo, come fa IBExpert. Acceso da Select([ddlAlter]).
 
 interface
 
@@ -32,6 +44,7 @@ type
     private
       FSequences: boolean;
       FDomains: boolean;
+      FExceptions: boolean;
       FFunctions: boolean;
       FPackages: boolean;
       FTables: boolean;
@@ -48,6 +61,8 @@ type
     published
       property Sequences: boolean read FSequences write FSequences default true;
       property Domains: boolean read FDomains write FDomains default true;
+      // ZC 26.11.2026: eccezioni del solo master
+      property Exceptions: boolean read FExceptions write FExceptions default true;
       property Tables: boolean read FTables write FTables default true;
       property TableFields: boolean read FTableFields write FTableFields default true;
       property TableConstraints: boolean read FTableConstraints write FTableConstraints default true;
@@ -62,9 +77,11 @@ type
     TCompareAlter = class(TPersistent)
     private
       FDomains: boolean;
+      FExceptions: boolean;
       FFunctions: boolean;
       FTables: boolean;
       FTableFields: boolean;
+      FTablePositions: boolean;
       FTableConstraints: boolean;
       FTableFK: boolean;
       FTableIndexes: boolean;
@@ -73,14 +90,19 @@ type
       FTriggers: boolean;
       FPackage: boolean;
       FComments: boolean;
+      FDependencies: boolean;
     public
       constructor Create;
       procedure Assign(Source: TPersistent); override;
       procedure Select(const Enabled: boolean);
     published
       property Domains: boolean read FDomains write FDomains default true;
+      // ZC 26.11.2026: eccezioni con il messaggio cambiato
+      property Exceptions: boolean read FExceptions write FExceptions default true;
       property Tables: boolean read FTables write FTables default true;
       property TableFields: boolean read FTableFields write FTableFields default true;
+      // ZC 26.11.2026: posizioni delle colonne come nel master
+      property TablePositions: boolean read FTablePositions write FTablePositions default true;
       property TableConstraints: boolean read FTableConstraints write FTableConstraints default true;
       property TableFK: boolean read FTableFK write FTableFK default true;
       property TableIndexes: boolean read FTableIndexes write FTableIndexes default true;
@@ -90,10 +112,14 @@ type
       property Triggers: boolean read FTriggers write FTriggers default true;
       property Package: boolean read FPackage write FPackage default true;
       property Comments: boolean read FComments write FComments default true;
+      // ZC 26.11.2026: disattivazione e ripristino degli oggetti che
+      // dipendono da quelli da modificare (richiede META 3.1.0 sul dettaglio)
+      property Dependencies: boolean read FDependencies write FDependencies default true;
     end;
 
     TCompareDrop = class(TPersistent)
     private
+      FExceptions: boolean;
       FTriggers: boolean;
       FProcs: boolean;
       FViews: boolean;
@@ -121,6 +147,8 @@ type
       property Views: boolean read FViews write FViews default true;
       property Triggers: boolean read FTriggers write FTriggers default true;
       property Packages: boolean read FPackages write FPackages default true;
+      // ZC 26.11.2026: eccezioni del solo dettaglio, spento di predefinito
+      property Exceptions: boolean read FExceptions write FExceptions default false;
     end;
 
     TDetail = class(TPersistent)
@@ -351,6 +379,7 @@ begin
     src := TCompareAdd(Source);
     FSequences := src.Sequences;
     FDomains := src.Domains;
+    FExceptions := src.Exceptions;
     FFunctions := src.Functions;
     FTables := src.Tables;
     FTableFields := src.TableFields;
@@ -369,6 +398,7 @@ procedure TCompareParams.TCompareAdd.Select(const Enabled: boolean);
 begin
   FSequences := Enabled;
   FDomains := Enabled;
+  FExceptions := Enabled;
   FFunctions := False; // Enabled;
   FTables := Enabled;
   FTableFields := Enabled;
@@ -397,9 +427,11 @@ begin
   begin
     src := TCompareAlter(Source);
     FDomains := src.Domains;
+    FExceptions := src.Exceptions;
     FFunctions := src.Functions;
     FTables := src.Tables;
     FTableFields := src.TableFields;
+    FTablePositions := src.TablePositions;
     FTableConstraints := src.TableConstraints;
     FTableFK := src.TableFK;
     FTableIndexes := src.TableIndexes;
@@ -408,6 +440,7 @@ begin
     FTriggers := src.Triggers;
     FPackage := src.Package;
     FComments := src.Comments;
+    FDependencies := src.Dependencies;
   end
   else
     inherited;
@@ -415,10 +448,14 @@ end;
 
 procedure TCompareParams.TCompareAlter.Select(const Enabled: boolean);
 begin
+  // ZC 26.11.2026
+  FDependencies := Enabled;
   FDomains := Enabled;
+  FExceptions := Enabled;
   FFunctions := Enabled;
   FTables := Enabled;
   FTableFields := Enabled;
+  FTablePositions := Enabled;
   FTableConstraints := False; // Enabled;
   FTableFK := False; // Enabled;
   FTableIndexes := False; // Enabled;
@@ -458,6 +495,7 @@ begin
     FSequences := src.Sequences;
     FDomains := src.Domains;
     FPackages := src.Packages;
+    FExceptions := src.Exceptions;
   end
   else
     inherited;
@@ -476,6 +514,8 @@ begin
   FSequences := Enabled;
   FDomains := Enabled;
   FPackages := Enabled;
+  // ZC 26.11.2026: spento anche qui, si accende solo a mano
+  FExceptions := False;
 end;
 
 end.

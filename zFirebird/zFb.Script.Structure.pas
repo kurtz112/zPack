@@ -12,8 +12,8 @@ unit zFb.Script.Structure;
 //
 // Viene da zFbScript.Struttura (2026-10-20), con gli stessi identificatori
 // italiani e il prefisso TzFb, come zFb.Script.Splitter: la migrazione di
-// zFbScript alla libreria e' un cambio di uses. Rispetto all'originale ogni
-// nodo porta anche Oggetto, il nome dell'oggetto a cui appartiene, perche'
+// zFbScript alla libreria è un cambio di uses. Rispetto all'originale ogni
+// nodo porta anche Oggetto, il nome dell'oggetto a cui appartiene, perché
 // il pannello di script (zFb.ScriptPanel) ne fa un collegamento all'editor
 // dell'oggetto.
 //
@@ -29,7 +29,7 @@ unit zFb.Script.Structure;
 // Non ha niente di grafico: da il testo di uno script restituisce l'elenco
 // piatto dei nodi nell'ordine in cui vanno mostrati, ciascuno col suo
 // livello e la riga dello script a cui portare l'editor. Le istruzioni le
-// da' DividiScript di zFb.Script.Splitter, le stesse che esegue l'esecutore, quindi anche i corpi
+// dà DividiScript di zFb.Script.Splitter, le stesse che esegue l'esecutore, quindi anche i corpi
 // di procedure e trigger con SET TERM arrivano interi e il loro contenuto
 // non finisce nell'albero.
 //
@@ -39,7 +39,7 @@ unit zFb.Script.Structure;
 //  - gli oggetti stanno nell'ordine in cui compaiono nello script, non in
 //    ordine alfabetico: lo script si legge dall'alto, e l'albero deve
 //    seguirlo;
-//  - piu' istruzioni uguali di fila sullo stesso oggetto (cento INSERT in
+//  - più istruzioni uguali di fila sullo stesso oggetto (cento INSERT in
 //    una tabella) diventano una voce sola con il conteggio, che porta alla
 //    prima;
 //  - un'istruzione che il riconoscitore non conosce va in "Altro", mai
@@ -146,7 +146,7 @@ end;
 
 // Le prime Massimo parole del testo: commenti e spazi saltati, identificatori
 // fra virgolette senza le virgolette, ogni stringa ridotta a un apice, ogni
-// segno di punteggiatura una parola a se'.
+// segno di punteggiatura una parola a sé.
 function LeggiParole(const Testo: string; Massimo: Integer): TParole;
 var
   Elenco: TList<string>;
@@ -308,8 +308,8 @@ end;
 // Riconoscimento di un'istruzione
 // ---------------------------------------------------------------------------
 
-// La categoria del tipo di oggetto che comincia a Indice; Saltate e' il
-// numero di parole del tipo (PACKAGE BODY ne ha due). Falso se non e' un tipo
+// La categoria del tipo di oggetto che comincia a Indice; Saltate è il
+// numero di parole del tipo (PACKAGE BODY ne ha due). Falso se non è un tipo
 // noto.
 function TipoOggetto(const Parole: TParole; Indice: Integer; out Categoria: TzFbCategoriaStruttura; out Saltate: Integer): Boolean;
 begin
@@ -385,7 +385,7 @@ begin
     Voce.Oggetto := LeggiNome(Parole, Indice);
 
     // Un ALTER che tocca una parte dell'oggetto: quale parte. Per procedure,
-    // funzioni, pacchetti e viste l'ALTER rifa' l'oggetto intero e il corpo
+    // funzioni, pacchetti e viste l'ALTER rifà l'oggetto intero e il corpo
     // non si guarda.
     if Azione = 'ALTER' then
     begin
@@ -400,7 +400,7 @@ begin
   else
   begin
     // un tipo che l'albero non conosce (COLLATION, SHADOW, FILTER...): si
-    // mostra com'e', nel gruppo "Altro"
+    // mostra com'è, nel gruppo "Altro"
     Voce.Categoria := csAltro;
     Voce.Operazione := Azione;
     Voce.Oggetto := Seguito(Parole, Indice, 2);
@@ -423,7 +423,7 @@ begin
     Nome := LeggiNome(Parole, Indice);
 
     // COMMENT ON COLUMN TABELLA.CAMPO e ON PARAMETER PROCEDURA.PARAMETRO:
-    // l'oggetto e' la tabella (o la procedura), il campo e' il dettaglio
+    // l'oggetto è la tabella (o la procedura), il campo è il dettaglio
     if EUnaDi(Parole, 2, ['COLUMN', 'PARAMETER']) then
     begin
       Punto := LastDelimiter('.', Nome);
@@ -464,7 +464,7 @@ begin
 
   if PosizioneOn < 0 then
   begin
-    // GRANT RUOLO TO UTENTE: l'oggetto e' il ruolo
+    // GRANT RUOLO TO UTENTE: l'oggetto è il ruolo
     Voce.Oggetto := Parola(Parole, 1);
     Exit;
   end;
@@ -478,7 +478,7 @@ begin
 
   Indice := PosizioneOn + 1;
 
-  // GRANT ... ON PROCEDURE NOME: la parola del tipo non e' il nome
+  // GRANT ... ON PROCEDURE NOME: la parola del tipo non è il nome
   if EUnaDi(Parole, Indice, ['TABLE', 'PROCEDURE', 'FUNCTION', 'PACKAGE', 'VIEW', 'SEQUENCE', 'GENERATOR', 'DOMAIN', 'EXCEPTION', 'TRIGGER']) and
     (Parola(Parole, Indice + 1) <> '') and (Parola(Parole, Indice + 1) <> 'TO') then
     Inc(Indice);
@@ -503,7 +503,7 @@ begin
   end
   else
   begin
-    // SET NAMES, SET SQL DIALECT, SET AUTODDL...: il comando e' l'oggetto, il
+    // SET NAMES, SET SQL DIALECT, SET AUTODDL...: il comando è l'oggetto, il
     // valore l'operazione
     Voce.Categoria := csComandi;
 
@@ -521,7 +521,7 @@ begin
 end;
 
 // Il nome della prima tabella dopo la FROM di primo livello, fuori dalle
-// parentesi; vuoto se non c'e'.
+// parentesi; vuoto se non c'è.
 function PrimaTabella(const Parole: TParole): string;
 var
   Indice, Seguente, Profondita: Integer;
@@ -599,7 +599,7 @@ begin
   end
   else
   begin
-    // SELECT e WITH: la tabella e' la prima dopo la FROM, se si trova
+    // SELECT e WITH: la tabella è la prima dopo la FROM, se si trova
     Voce.Oggetto := PrimaTabella(Parole);
 
     if Voce.Oggetto = '' then
@@ -618,7 +618,7 @@ begin
   Voce.Riga := Istruzione.Riga;
   Voce.Conteggio := 1;
 
-  // la testa dell'istruzione: per una SELECT serve di piu', per il resto
+  // la testa dell'istruzione: per una SELECT serve di più, per il resto
   // bastano le prime parole
   if SameText(Copy(TrimLeft(Istruzione.Testo), 1, 6), 'SELECT') or SameText(Copy(TrimLeft(Istruzione.Testo), 1, 4), 'WITH') then
     Parole := LeggiParole(Istruzione.Testo, ParoleMassimeSelect)
@@ -743,7 +743,7 @@ begin
     end;
 
     // Nelle categorie dove ogni istruzione conta (DML, comandi) il numero
-    // fra parentesi e' quello delle istruzioni; altrove quello degli oggetti
+    // fra parentesi è quello delle istruzioni; altrove quello degli oggetti
     if Categoria in [csDml, csComandi] then
       AggiungiNodo(Nodi, 0, Categoria, Format('%s (%d)', [NomeCategoriaStruttura(Categoria), Istruzioni]), '', Voci[0].Riga)
     else

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-10-12
+// Ultima modifica: 2026-11-26
 // ---------------------------------------------------------------------------
 unit zDbScheduler;
 
@@ -1374,6 +1374,11 @@ begin
     else
       Scheduler.CurrentView.HitTest.HitPoint := Scheduler.ScreenToClient(GetMouseCursorPos);
 
+    // il punto del menu vale una volta sola: prima restava impostato dopo il
+    // primo clic destro, e un nuovo evento chiesto poi dalla barra o col
+    // doppio clic nasceva nella cella di quel vecchio clic destro
+    popSchedulerPopupPoint := Point(-1, -1);
+
     // Mantis #197 - 2026-09-30: fuori dalle celle che portano una data
     // (intestazione della risorsa, angolo sopra il righello, sfondo) HitTest.Time
     // vale NullDate (-700000) e finiva nel campo data del nuovo evento; sul
@@ -1494,11 +1499,16 @@ begin
   if Params.Id = -1 then
     Exit;
 
-  if not ConfirmYesNo(SEliminaEvento) then
-    Exit;
-
+  // 2026-11-26: la rilettura ritardata si ferma PRIMA della conferma. Prima
+  // si fermava dopo: se la domanda restava aperta oltre l'intervallo di
+  // TimerRefresh (3 secondi) il calendario si rileggeva, perdeva la selezione
+  // e Elimina del consumatore (zGDA, dmScheduler.Tools) non trovava piu'
+  // l'evento selezionato e usciva senza fare nulla
   DisableDelayedRefresh := True;
   try
+    if not ConfirmYesNo(SEliminaEvento) then
+      Exit;
+
     TzSchedulerEvents.Elimina(Params);
     Scheduler.UnselectEvents;
 
@@ -1514,6 +1524,8 @@ begin
   // DevExpress con DialogShowing (qui spento, vedi InitNativo)
   if FNativo and (Scheduler.SelectedEventCount = 0) then
   begin
+    // il doppio clic vale dove sta il mouse, non dove era l'ultimo menu
+    popSchedulerPopupPoint := Point(-1, -1);
     if Scheduler.CurrentView.HitTest.HitAtTime then
       NuovoEvento('');
     Exit;

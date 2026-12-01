@@ -523,6 +523,14 @@ type
     dxBarButtonDistribuisciRiga: TdxBarButton;
     dxBarButtonLarghezzaPiena: TdxBarButton;
     dxBarButtonGuideGriglia: TdxBarButton;
+    GrigliaAttiva: TAction;
+    AllargaRighe: TAction;
+    StessaRiga: TAction;
+    TestoSolaLettura: TAction;
+    dxBarButtonGrigliaAttiva: TdxBarButton;
+    dxBarButtonAllargaRighe: TdxBarButton;
+    dxBarButtonStessaRiga: TdxBarButton;
+    dxBarButtonTestoSolaLettura: TdxBarButton;
     procedure actDbCancelExecute(Sender: TObject);
     procedure actDbCancelUpdate(Sender: TObject);
     procedure actDbDeleteExecute(Sender: TObject);
@@ -582,6 +590,14 @@ type
     procedure LarghezzaPienaUpdate(Sender: TObject);
     procedure GuideGrigliaExecute(Sender: TObject);
     procedure GuideGrigliaUpdate(Sender: TObject);
+    procedure GrigliaAttivaExecute(Sender: TObject);
+    procedure GrigliaAttivaUpdate(Sender: TObject);
+    procedure AllargaRigheExecute(Sender: TObject);
+    procedure AllargaRigheUpdate(Sender: TObject);
+    procedure StessaRigaExecute(Sender: TObject);
+    procedure RigaUpdate(Sender: TObject);
+    procedure TestoSolaLetturaExecute(Sender: TObject);
+    procedure TestoSolaLetturaUpdate(Sender: TObject);
     procedure actNuovoLookupExecute(Sender: TObject);
     procedure actPersonalizzaPicklistExecute(Sender: TObject);
     procedure actSanificaExecute(Sender: TObject);
@@ -626,6 +642,7 @@ type
     PulsantiAzioniMenuMemo: TArray<TdxBarButton>;
     procedure AggiornaAzioniMenuMemo;
     procedure AzioneMenuMemoClick(Sender: TObject);
+    procedure AggiornaAzioniMenu(Menu: TdxBarPopupMenu);
   private
     procedure LabelDblClick;
   private
@@ -971,6 +988,24 @@ function MakeUniqueName(const BaseName: string; const StartIndex: integer; const
 // ('Anagrafica.SoggettiFisici' -> 'Soggetti Fisici').
 function EstraiCaptionDaIdDataSet(const IdDataSet: string): string;
 
+// Mantis #294 - 2026-11-17: vero se il campo e' la chiave primaria propria della
+// tabella del dataset: dominio con lookup verso OBJECTS che ha per tabella e campo
+// la tabella del dataset e il campo stesso, e chiave primaria del dataset fatta da
+// quel solo campo. In quel caso il valore lo assegna il database (OBJECT_CREATE),
+// quindi la scheda lo mostra di sola lettura invece di un campo scelta modificabile.
+function IsChiavePropriaOid(const TableNameFK, LookupTableName, LookupFieldNames, DataSetTableName, PrimaryKeyFields, FieldName: string): boolean;
+
+// Vero se il campo e' la chiave primaria a campo singolo del dataset e il suo valore
+// lo assegna il database: il dataset ha un generatore (GeneratorName), oppure e' la
+// chiave propria su OBJECTS (IsChiavePropriaOid). Una chiave digitata dall'utente
+// (codice di una tabella di base, senza generatore) e una chiave composta restano fuori.
+function IsChiaveAssegnataDalDatabase(const PrimaryKeyFields, FieldName, GeneratorName: string; const ChiavePropriaOid: boolean): boolean;
+
+// Tipo di controllo ammesso per una chiave assegnata dal database: una scelta
+// (lookup) o un contatore (ctSpin) diventano un campo semplice; gli altri tipi
+// restano come sono. La sola lettura la impone chi chiama.
+function TipoControlloChiaveAssegnata(const zCtrlType: TzCtrlType): TzCtrlType;
+
 var
   // Hook opzionale assegnato dall'applicazione (export verso DevExtreme).
   // M8: era una "writable typed constant"; una var dichiara l'intento senza
@@ -1082,6 +1117,85 @@ begin
     end;
 
   result := trim(result);
+end;
+
+function IsChiavePropriaOid(const TableNameFK, LookupTableName, LookupFieldNames, DataSetTableName, PrimaryKeyFields, FieldName: string): boolean;
+var
+  CampiChiave: TArray<string>;
+begin
+  result := false;
+
+  if FieldName.Trim = '' then
+    Exit;
+
+  if not SameText(TableNameFK.Trim, 'OBJECTS') then
+    Exit;
+
+  if SameText(DataSetTableName.Trim, '') or not SameText(LookupTableName.Trim, DataSetTableName.Trim) then
+    Exit;
+
+  if not SameText(LookupFieldNames.Trim, FieldName.Trim) then
+    Exit;
+
+  CampiChiave := PrimaryKeyFields.Split([';', ',']);
+  result := (Length(CampiChiave) = 1) and SameText(CampiChiave[0].Trim, FieldName.Trim);
+end;
+
+function IsChiaveAssegnataDalDatabase(const PrimaryKeyFields, FieldName, GeneratorName: string; const ChiavePropriaOid: boolean): boolean;
+var
+  CampiChiave: TArray<string>;
+begin
+  result := false;
+
+  if FieldName.Trim = '' then
+    Exit;
+
+  CampiChiave := PrimaryKeyFields.Split([';', ',']);
+  if (Length(CampiChiave) <> 1) or not SameText(CampiChiave[0].Trim, FieldName.Trim) then
+    Exit;
+
+  result := (GeneratorName.Trim <> '') or ChiavePropriaOid;
+end;
+
+function TipoControlloChiaveAssegnata(const zCtrlType: TzCtrlType): TzCtrlType;
+begin
+  if zCtrlType.IsLookup or (zCtrlType = ctSpin) then
+    result := ctEdit
+  else
+    result := zCtrlType;
+end;
+
+// Vero se il dominio del campo e' una scelta su OBJECTS che punta al campo stesso
+// (chiave propria, Mantis #294).
+function DominioChiavePropria(const zFbDataSet: TzFbDataSet; Domain: TzDomain; const FieldName: string): boolean;
+var
+  Lookup: TzLookup;
+begin
+  result := false;
+
+  if not Assigned(zFbDataSet) or not Assigned(Domain) then
+    Exit;
+
+  if not Domain.zCtrlType.IsLookup then
+    Exit;
+
+  Lookup := Domain.Lookup_Obj;
+  if not Assigned(Lookup) then
+    Exit;
+
+  result := IsChiavePropriaOid(Lookup.TableNameFK, Lookup.TableName, Lookup.FieldNames, zFbDataSet.TableName, zFbDataSet.PrimaryKeyFields, FieldName);
+end;
+
+// Applica la regola a un controllo della card: chiave primaria a campo singolo
+// assegnata dal database (generatore del dataset, o chiave propria su OBJECTS).
+function ControlloChiaveAssegnataDalDatabase(const zFbDataSet: TzFbDataSet; Domain: TzDomain; const FieldName: string): boolean;
+begin
+  result := false;
+
+  if not Assigned(zFbDataSet) then
+    Exit;
+
+  result := IsChiaveAssegnataDalDatabase(zFbDataSet.PrimaryKeyFields, FieldName, zFbDataSet.GeneratorName, DominioChiavePropria(zFbDataSet, Domain, FieldName));
 end;
 
 type
@@ -2580,6 +2694,17 @@ begin
       if item.zCtrlType = ctDefault then
         item.zCtrlType := item.Domain.zCtrlType;
 
+      // Mantis #294 - 2026-11-17: chiave primaria propria assegnata dal database:
+      // campo semplice di sola lettura, mai un campo scelta modificabile.
+      // Dal 2026-11-19 vale per ogni chiave a campo singolo assegnata dal database
+      // (anche da generatore) e anche quando il tipo e' scritto nel dizionario:
+      // sempre di sola lettura, mai una scelta o un contatore.
+      if ControlloChiaveAssegnataDalDatabase(DataController.zFbDataSet, item.Domain, ctrlProps.name) then
+      begin
+        item.zCtrlType := TipoControlloChiaveAssegnata(item.zCtrlType);
+        item.ReadOnly := true;
+      end;
+
       // Le card senza Controls nel dizionario ricevono i controlli da
       // ValidateDataset con Lines = -1: senza questo il memo resterebbe a
       // una riga (ResolveHeight). Un Lines = 1 esplicito resta voluto.
@@ -2622,6 +2747,15 @@ begin
 
       if item.zCtrlType = item.Domain.zCtrlType then
         item.zCtrlType := ctDefault;
+
+      // Chiave assegnata dal database: stessa regola dei controlli del dizionario.
+      // Il tipo si scrive solo se quello del dominio non e' ammesso.
+      if ControlloChiaveAssegnataDalDatabase(DataController.zFbDataSet, item.Domain, Field.FieldName) then
+      begin
+        item.ReadOnly := true;
+        if TipoControlloChiaveAssegnata(item.Domain.zCtrlType) <> item.Domain.zCtrlType then
+          item.zCtrlType := ctEdit;
+      end;
     end;
 
   /// ///////////////////////////////////////////
@@ -3771,6 +3905,7 @@ begin
 
   CopyName.Caption := 'Copia CardID - ' + CardID;
 
+  AggiornaAzioniMenu(popCard);
   AggiornaValoreGriglia;
 end;
 
@@ -3791,6 +3926,7 @@ var
   IsPicklist: boolean;
 begin
   AggiornaAzioniMenuMemo;
+  AggiornaAzioniMenu(popEdit);
 
   item := zControls.PopupCtrlItem;
 
@@ -4129,6 +4265,121 @@ begin
   Azione := Sender as TAction;
   ActionVisible(Azione, IsAdmin and zDbCardProps.SnapToGrid);
   Azione.Checked := FGuideGrigliaAttive;
+end;
+
+procedure TzDbCard.GrigliaAttivaExecute(Sender: TObject);
+begin
+  // Interruttore della griglia a colonne (SnapToGrid), che prima si cambiava
+  // solo dal dizionario. Spenta, le larghezze tornano al calcolo a caratteri
+  // e i comandi sulle colonne spariscono dai menu.
+  zDbCardProps.SnapToGrid := not zDbCardProps.SnapToGrid;
+
+  // RebuildLayout PRIMA di SaveProperties (vedi nota sul DlgWidth descalato).
+  RebuildLayout;
+  SaveProperties;
+  AggiornaValoreGriglia;
+  // le guide della griglia si disegnano solo con la griglia attiva
+  dxLayoutControl.Invalidate;
+end;
+
+procedure TzDbCard.GrigliaAttivaUpdate(Sender: TObject);
+var
+  Azione: TAction;
+begin
+  Azione := Sender as TAction;
+  ActionVisible(Azione, IsAdmin);
+  Azione.Checked := zDbCardProps.SnapToGrid;
+end;
+
+procedure TzDbCard.AllargaRigheExecute(Sender: TObject);
+begin
+  // Interruttore delle righe a bordo uniforme (JustifyRows): una riga quasi
+  // piena si allarga fino al bordo destro della griglia.
+  zDbCardProps.JustifyRows := not zDbCardProps.JustifyRows;
+
+  // RebuildLayout PRIMA di SaveProperties (vedi nota sul DlgWidth descalato).
+  RebuildLayout;
+  SaveProperties;
+end;
+
+procedure TzDbCard.AllargaRigheUpdate(Sender: TObject);
+var
+  Azione: TAction;
+begin
+  // Le righe si allargano solo con la griglia attiva.
+  Azione := Sender as TAction;
+  ActionVisible(Azione, IsAdmin and zDbCardProps.SnapToGrid);
+  Azione.Checked := zDbCardProps.JustifyRows;
+end;
+
+procedure TzDbCard.StessaRigaExecute(Sender: TObject);
+var
+  item: TzControl;
+  cp: TzControlProps;
+  NuovaPosizione: TControlRowPlacement;
+begin
+  // Interruttore: il campo del popup resta sulla riga del precedente
+  // (rpSameRow) oppure torna al flusso. Stesso schema di NewLineExecute:
+  // aggiorna il TzControl in esecuzione e il TzControlProps (persistenza).
+  item := zControls.PopupCtrlItem;
+  if not Assigned(item) then
+    Exit;
+
+  if item.RowPlacement = rpSameRow then
+    NuovaPosizione := rpAuto
+  else
+    NuovaPosizione := rpSameRow;
+
+  item.RowPlacement := NuovaPosizione;
+
+  cp := zDbCardProps.Controls.Get(item.name);
+  if Assigned(cp) then
+    cp.RowPlacement := NuovaPosizione; // SetRowPlacement chiama Modified -> salva
+
+  RebuildLayout;
+  RefreshVisibility;
+end;
+
+procedure TzDbCard.RigaUpdate(Sender: TObject);
+var
+  item: TzControl;
+  Azione: TAction;
+begin
+  // Comune a "NewLine" e "Stessa riga": la spunta dice la posizione del campo
+  // del popup.
+  Azione := Sender as TAction;
+  item := zControls.PopupCtrlItem;
+  ActionVisible(Azione, IsAdmin);
+  if Azione = StessaRiga then
+    Azione.Checked := Assigned(item) and (item.RowPlacement = rpSameRow)
+  else
+    Azione.Checked := Assigned(item) and (item.RowPlacement = rpForceNewLine);
+end;
+
+procedure TzDbCard.TestoSolaLetturaExecute(Sender: TObject);
+var
+  item: TzControl;
+begin
+  // Comando rapido per le chiavi rimaste come scelta o contatore: casella di
+  // testo non modificabile. Il cambio di tipo distrugge e ricrea il controllo
+  // cliccato, quindi passa dal comando differito del selettore del tipo
+  // (CtrlTypePropertiesChange: ricrea, RebuildLayout, SaveProperties).
+  item := zControls.PopupCtrlItem;
+  if not Assigned(item) then
+    Exit;
+
+  item.ReadOnly := true;
+  dx.SetValue(cxBarItemCtrlType, TEnum<TzCtrlType>.EnumToString(ctEdit));
+  PostInternalMessage(cmd_CtrlTypePropertiesChange);
+end;
+
+procedure TzDbCard.TestoSolaLetturaUpdate(Sender: TObject);
+var
+  item: TzControl;
+begin
+  // Solo sui campi legati ai dati che non sono gia' testo in sola lettura.
+  item := zControls.PopupCtrlItem;
+  ActionVisible(Sender as TAction, IsAdmin and Assigned(item) and item.zCtrlType.IsDataAware and not((item.zCtrlType = ctEdit) and item.ReadOnly));
 end;
 
 procedure TzDbCard.LayoutWindowProc(var Message: TMessage);
@@ -5407,6 +5658,24 @@ begin
   end;
 end;
 
+procedure TzDbCard.AggiornaAzioniMenu(Menu: TdxBarPopupMenu);
+var
+  Indice: integer;
+  Voce: TdxBarItem;
+begin
+  // ZC 22.11.2026: le voci del menu legate a un'azione prendono visibilita' e
+  // spunta dall'OnUpdate, che la VCL chiama solo nei momenti di inattivita' e
+  // non per i menu chiusi: all'apertura restava lo stato di un aggiornamento
+  // precedente (o di nessuno), e voci come NewLine a volte non comparivano.
+  // Qui si aggiornano subito, sul controllo appena cliccato.
+  for Indice := 0 to Menu.ItemLinks.Count - 1 do
+  begin
+    Voce := Menu.ItemLinks[Indice].Item;
+    if Assigned(Voce) and Assigned(Voce.Action) then
+      Voce.Action.Update;
+  end;
+end;
+
 procedure TzDbCard.AggiornaAzioniMenuMemo;
 var
   item: TzControl;
@@ -6141,6 +6410,13 @@ begin
 
       if zCtrlType = ctDefault then
         zCtrlType := zDomain.zCtrlType;
+
+      // Mantis #294 - 2026-11-17: stessa regola della costruzione iniziale (LoadFromProps)
+      if ControlloChiaveAssegnataDalDatabase(Controls.DataSet, zDomain, Name) then
+      begin
+        zCtrlType := TipoControlloChiaveAssegnata(zCtrlType);
+        ReadOnly := true;
+      end;
     end;
   end;
 end;

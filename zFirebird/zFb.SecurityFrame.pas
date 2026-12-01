@@ -6,7 +6,7 @@
 // ---------------------------------------------------------------------------
 unit zFb.SecurityFrame;
 
-// Permessi di un database della libreria: quelli gia' concessi a un
+// Permessi di un database della libreria: quelli già concessi a un
 // destinatario e lo script per concederli o revocarli in blocco su tutti gli
 // oggetti. Lo stesso in zFbExpert (finestra Permessi) e poi nelle altre
 // applicazioni (fase 6e dell'architettura riusabile).
@@ -18,19 +18,19 @@ unit zFb.SecurityFrame;
 //   | griglia dei permessi (Permessi) / editor dello script (Script)|
 //   +---------------------------------------------------------------+
 //
-// Il caso d'uso e' PUBLIC su un database di sviluppo, dove ogni oggetto nuovo
-// nasce senza permessi e le applicazioni smettono di funzionare finche' non
+// Il caso d'uso è PUBLIC su un database di sviluppo, dove ogni oggetto nuovo
+// nasce senza permessi e le applicazioni smettono di funzionare finché non
 // glieli si concede.
 //
 // LO SCRIPT NON VIENE ESEGUITO DA SOLO: si genera, si legge e si esegue con un
 // comando separato (ExecuteScript), con conferma. Concedere o revocare
-// permessi in blocco su un database di produzione cambia chi puo' fare cosa,
+// permessi in blocco su un database di produzione cambia chi può fare cosa,
 // e va guardato prima.
 //
 // Il lavoro lo fa TzFbSecurity di zFb.Security, con il package META 3.0.0
 // (TzFbSecurity.Available): senza, il frame si apre ma non legge e lo dice.
 // L'elenco dei destinatari propone PUBLIC e gli utenti che il collegamento
-// vede in SEC$USERS; se ne puo' scrivere un altro (un ruolo, un utente di un
+// vede in SEC$USERS; se ne può scrivere un altro (un ruolo, un utente di un
 // altro gestore).
 //
 // I controlli nascono da codice e non da un .dfm, come TzFbMonitorFrame.
@@ -98,8 +98,8 @@ type
     constructor Create(aOwner: TComponent); override;
     destructor Destroy; override;
 
-    // Comandi. False se non e' stato fatto niente (manca la sessione, manca
-    // META 3.0.0, annullato, errore gia' mostrato).
+    // Comandi. False se non è stato fatto niente (manca la sessione, manca
+    // META 3.0.0, annullato, errore già mostrato).
     function Available: Boolean;
     function CanRefresh: Boolean;
     // Rilegge i permessi concessi al destinatario.
@@ -403,7 +403,7 @@ begin
   end;
 
   // senza ascoltatore gli errori si mostrano, gli esiti vanno al registro
-  // dell'ospite se c'e'
+  // dell'ospite se c'è
   if IsError then
   begin
     ConfirmOk(Text, TMsgDlgType.mtError);
@@ -550,14 +550,14 @@ begin
   if not CanExecuteScript then
     Exit;
 
-  if not ConfirmOkCancel('Eseguire lo script dei permessi su ' + FSession.Caption + '?' + sLineBreak + 'Cambia chi puo'' fare cosa su tutti gli oggetti del database.',
+  if not ConfirmOkCancel('Eseguire lo script dei permessi su ' + FSession.Caption + '?' + sLineBreak + 'Cambia chi può fare cosa su tutti gli oggetti del database.',
     TMsgDlgType.mtWarning) then
     Exit;
 
   FEditor.ClearLog;
 
   // AUTODDL spento: i permessi entrano tutti insieme o nessuno; non servono
-  // conferme intermedie, perche' nessuna istruzione dello script usa cio'
+  // conferme intermedie, perché nessuna istruzione dello script usa ciò
   // che crea quella prima
   Impostazioni := TzFbImpostazioniEsecuzione.Predefinite;
   Impostazioni.AutoDdl := False;
@@ -576,7 +576,7 @@ begin
   if Esito.Errori > 0 then
   begin
     FEditor.Log.Lines.Add(Format('Primo errore alla riga %d: %s', [Esito.RigaErrore, Esito.TestoErrore]));
-    FEditor.Log.Lines.Add('Transazione annullata: resta solo cio'' che lo script aveva gia'' confermato con COMMIT. Gli errori sono di norma i permessi USAGE su una versione di Firebird che non li conosce.');
+    FEditor.Log.Lines.Add('Transazione annullata: resta solo ciò che lo script aveva già confermato con COMMIT. Gli errori sono di norma i permessi USAGE su una versione di Firebird che non li conosce.');
   end
   else
     DoMessage(Format('Script dei permessi eseguito: %d istruzioni.', [Esito.Eseguite]), False);

@@ -1,8 +1,8 @@
 ---
 area: Motore documentale multi-fornitore
 progetto: zDocumentale
-aggiornato: 2026-11-01
-rilascio: OUT/20261101-specifiche-vive-zpack/001
+aggiornato: 2026-11-28
+rilascio: OUT/20261128-mail-ordinaria-nella-catena-wt/002
 ---
 
 # Motore documentale multi-fornitore
@@ -57,7 +57,7 @@ La classe base implementa l'intera interfaccia: ogni metodo che il fornitore con
 | Conservazione | `EzConservazioneNonSupportato` | `Il conservatore "<Nome>" non supporta l'operazione <Operazione>` |
 | PEC | `EzMessaggioNonSupportato` | `Il fornitore PEC "<Nome>" non supporta l'operazione <Operazione>` |
 
-Vale anche per `TestConnessione`: un fornitore che non la ridefinisce dice di non gestirla. `Funzionalita` della classe base è l'insieme vuoto: un fornitore dichiara solo ciò che sa fare (protocollo: `pfProtocollaUscita`, `pfImportaEntrata`, `pfRicerca`, `pfScaricaAllegati`, `pfAnnulla`, `pfAggiungiAllegato`, `pfPrenotaNumero`, `pfInviaPec`; firma: `ffFirma`, `ffScaricaCertificato`; conservazione: `cfVersa`, `cfVerificaEsito`, `cfEsibisci`, `cfScaricaRapporto`, `cfAnnulla`; PEC: `pecInvia`, `pecLeggiRicevute`, `pecVerificaConsegna`).
+Vale anche per `TestConnessione`: un fornitore che non la ridefinisce dice di non gestirla. `Funzionalita` della classe base è l'insieme vuoto: un fornitore dichiara solo ciò che sa fare (protocollo: `pfProtocollaUscita`, `pfImportaEntrata`, `pfRicerca`, `pfScaricaAllegati`, `pfAnnulla`, `pfAggiungiAllegato`, `pfPrenotaNumero`, `pfInviaPec`, `pfInviaMail`; firma: `ffFirma`, `ffScaricaCertificato`; conservazione: `cfVersa`, `cfVerificaEsito`, `cfEsibisci`, `cfScaricaRapporto`, `cfAnnulla`; PEC: `pecInvia`, `pecLeggiRicevute`, `pecVerificaConsegna`).
 
 ### Scenario: operazione non ridefinita
 - **Dato** un fornitore di conservazione che ridefinisce solo `Versa`
@@ -159,6 +159,41 @@ Nel protocollo il soggetto ha `Tipo` `M` (mittente) o `D` (destinatario), domini
 - **Dato** un esito con numero e anno a zero
 - **Quando** si chiede `Estremi`
 - **Allora** il risultato è la stringa vuota
+
+## ZDOC-MOT-014 Protocollo: PEC spedita dal fornitore (`InviaPec`, `VerificaInvio`)
+Dal 2026-11-17 il contratto del protocollo ha due operazioni per i fornitori che spediscono la PEC da sé (funzionalità `pfInviaPec`). `InviaPec(IdDocumentoEsterno, Invio)` spedisce una registrazione già presente nel protocollo; `VerificaInvio(IdDocumentoEsterno)` ne legge gli esiti. La classe base le implementa come le altre operazioni non ridefinite: sollevano `EzProtocolloNonSupportato`, quindi i fornitori esistenti (NESSUNO e i ponti di Gesty, zTicser, zGDA) non cambiano comportamento e vanno solo ricompilati.
+
+`TzProtocolloInvioPec` porta mittente, destinatari, destinatari in copia, oggetto, testo, `SoloPrincipale` e `Segnatura` (`psNessuna`, `psCompleta`, `psConfigurata`). La PEC spedisce sempre il file principale registrato: un allegato non parte mai da solo. `TzProtocolloEsitoInvio` dice se la spedizione è riuscita e porta l'identificativo del messaggio. `TzProtocolloEsitoVerificaInvio` porta la casella da cui è partito l'ultimo invio e tre elenchi di ricevute (accettazioni, consegne, mancate consegne), ognuna con identificativo, data e destinatario, senza il file. `Inviato` è vero se la casella è valorizzata; una registrazione mai spedita ha la casella vuota. Con più invii della stessa registrazione le ricevute si mescolano: chi legge le distingue per data.
+
+### Scenario: fornitore senza PEC propria
+- **Dato** un fornitore di protocollo che non ridefinisce `InviaPec`
+- **Quando** si chiama `InviaPec`
+- **Allora** si ottiene `EzProtocolloNonSupportato` con il messaggio `Il fornitore di protocollo "<Nome>" non supporta l'operazione InviaPec`
+
+### Scenario: verifica su un fornitore senza PEC propria
+- **Dato** un fornitore di protocollo che non ridefinisce `VerificaInvio`
+- **Quando** si chiama `VerificaInvio`
+- **Allora** si ottiene `EzProtocolloNonSupportato` con il messaggio `Il fornitore di protocollo "<Nome>" non supporta l'operazione VerificaInvio`
+
+### Scenario: registrazione mai spedita
+- **Dato** un esito di verifica con la casella vuota
+- **Quando** si chiede `Inviato`
+- **Allora** il risultato è falso
+
+## ZDOC-MOT-015 Protocollo: mail ordinaria spedita dal fornitore (`InviaMail`)
+Dal 2026-11-28 il contratto del protocollo ha una terza operazione per i fornitori che spediscono anche la mail ordinaria (funzionalita' `pfInviaMail`, dichiarata in `Funzionalita` accanto a `pfInviaPec`). `InviaMail(IdDocumentoEsterno, Invio)` spedisce una registrazione gia' presente nel protocollo da una **casella ordinaria**: non e' una PEC e non ha ricevute, quindi non esiste una `VerificaInvio` per la mail (`VerificaInvio` vale solo per la PEC). La classe base la implementa come le altre operazioni non ridefinite: solleva `EzProtocolloNonSupportato`, quindi i fornitori esistenti (NESSUNO, Maggioli per ora, i ponti di Gesty, zTicser, zGDA) non cambiano comportamento e vanno solo ricompilati; e il comando non compare finche' il fornitore non dichiara `pfInviaMail`.
+
+La richiesta e' `TzProtocolloInvioMail`, che e' lo stesso record di `TzProtocolloInvioPec` con un altro nome (mittente, destinatari, copia conoscenza, oggetto, testo, `SoloPrincipale`, `Segnatura`): cambia solo la casella mittente, che per la mail e' una casella ordinaria dell'ente. L'esito e' `TzProtocolloEsitoInvio`. Un fornitore che spedisce la PEC e la mail con la stessa chiamata puo' realizzare `InviaMail` come la PEC. Chi usa il contratto (in WT l'esecutore dell'invio, con il parametro `MITTENTE_EMAIL` della configurazione del protocollo) deve verificare `pfInviaMail` e la casella prima di chiamarla: la mail ordinaria non si spedisce mai con `InviaPec`.
+
+### Scenario: fornitore senza mail propria
+- **Dato** un fornitore di protocollo che non ridefinisce `InviaMail`
+- **Quando** si chiama `InviaMail`
+- **Allora** si ottiene `EzProtocolloNonSupportato` con il messaggio `Il fornitore di protocollo "<Nome>" non supporta l'operazione InviaMail`
+
+### Scenario: funzionalita' non dichiarata
+- **Dato** un fornitore che non dichiara `pfInviaMail`
+- **Quando** l'interfaccia legge `Funzionalita`
+- **Allora** `pfInviaMail` non c'e' e il comando della mail dal fornitore non si mostra
 
 ## Divergenze note
 
