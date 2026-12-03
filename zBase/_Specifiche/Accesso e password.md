@@ -146,6 +146,24 @@ Le connessioni stanno nel file `.Sec` accanto all'eseguibile (o in `FileName`, s
 - **Quando** la si trascina sull'editor delle connessioni
 - **Allora** nascono due connessioni sul server `localhost`, ciascuna chiamata `nome.fdb (in percorso)`
 
+## ZBASE-ACC-011 Etichetta della connessione
+Ogni connessione può avere un testo `Etichetta` e un colore `ColoreEtichetta`, entrambi facoltativi e modificabili nell'editor delle connessioni, che servono a far capire a colpo d'occhio se si lavora sul database di produzione o su uno di prova. Stanno sulla connessione e non nel database, perché una copia del database di produzione portata in prova si porterebbe dietro l'etichetta sbagliata. Con i valori predefiniti (testo vuoto, colore `clNone`) non si scrivono nel `.Sec`, quindi un file senza etichette resta leggibile dagli eseguibili precedenti, e un `.Sec` vecchio si legge con l'etichetta vuota. Dopo l'accesso, se il testo non è vuoto, la finestra principale lo mostra in tre punti (`zEtichettaConnessione.pas`, chiamata da `AggiornaStatusBar` della `MainForm` di ogni programma):
+- una banda a tutta larghezza sotto il ribbon e le barre, sopra l'area delle form figlie, con il testo grande in grassetto sul colore della connessione (ambra se il colore non è impostato) e il testo in nero o in bianco secondo quanto lo sfondo è chiaro;
+- il titolo della finestra, preceduto dal testo fra parentesi quadre: si vede anche sulla barra delle applicazioni e con Alt+Tab;
+- il pannello della barra di stato che indica il database o la connessione, con lo stesso colore. Il pannello è disegnato a mano (evento `OnDrawPanel`) perché lo skin della barra ignora il colore del pannello e cambiare solo il colore del carattere lascerebbe il testo illeggibile.
+
+Con il testo vuoto la finestra resta com'era; una nuova connessione senza etichetta toglie banda, prefisso e colore. La schermata di accesso non mostra l'etichetta. I programmi che riassegnano il titolo dopo l'accesso (in WT il ridimensionamento per l'amministratore) usano `TzEtichettaConnessione.Titolo` per non perdere il prefisso.
+
+### Scenario: connessione di prova
+- **Dato** una connessione con `Etichetta` «DATABASE DI TEST» e colore non impostato
+- **Quando** l'utente accede con quella connessione
+- **Allora** sotto i menu compare la banda ambra con il testo, il titolo comincia con «[DATABASE DI TEST] » e il pannello del database è ambra
+
+### Scenario: connessione senza etichetta
+- **Dato** una connessione con `Etichetta` vuota
+- **Quando** l'utente accede
+- **Allora** non compaiono né banda, né prefisso nel titolo, né colori nella barra di stato
+
 ## Divergenze note
 
 Punti in cui il codice di oggi non mantiene ciò che i requisiti dicono, o in cui un comportamento sembra dimenticato. Non sono stati corretti: si decidono nella voce R-200 di `Attivita Rinviate.md`. Quelle marcate «dedotta» vengono dalla lettura del codice, senza prova eseguita.
