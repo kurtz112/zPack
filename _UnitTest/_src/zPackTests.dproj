@@ -170,6 +170,7 @@
         <DCCReference Include="Test.zOffice.Reports.Dataset.pas"/>
         <DCCReference Include="Test.zExceptions.Fib.pas"/>
         <DCCReference Include="Test.zMemoriaConScadenza.pas"/>
+        <DCCReference Include="Test.zEtichettaAmministratore.pas"/>
         <DCCReference Include="Test.zSql.TestoSql.pas"/>
         <DCCReference Include="Test.zFbScriptRunner.pas"/>
         <DCCReference Include="Test.zFbDataSet.Divergenze.pas"/>
@@ -196,11 +197,14 @@
         <DCCReference Include="Test.zDiagnostica.Log.pas"/>
         <DCCReference Include="Test.zDocumentale.Firma.Scadenza.pas"/>
         <DCCReference Include="Test.zDocumentale.Protocollo.Pec.pas"/>
+        <DCCReference Include="Test.zDocumentale.Protocollo.Simulato.pas"/>
         <DCCReference Include="Test.zCollection.NomiDoppi.pas"/>
         <DCCReference Include="Test.Pdf.Timbro.pas"/>
         <DCCReference Include="Test.Pdf.TimbroPagine.pas"/>
         <DCCReference Include="Test.Pdf.Controllo.pas"/>
         <DCCReference Include="Test.zNet.Tls.Smtp.pas"/>
+        <DCCReference Include="Test.Registro.Chiamate.pas"/>
+        <DCCReference Include="Test.Registro.Chiamate.Soap.pas"/>
         <DCCReference Include="Test.zMsg.NonInterattivo.pas"/>
         <BuildConfiguration Include="Base">
             <Key>Base</Key>

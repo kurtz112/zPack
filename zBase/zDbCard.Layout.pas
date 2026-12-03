@@ -234,6 +234,13 @@ type
     // senza distruggerlo, e Build (chiamato subito dopo) lo riaggancia.
     class procedure ClearGeneratedItems(LayoutControl: TdxLayoutControl);
 
+    // Titolo di un separatore: l'etichetta del campo (DisplayLabel del
+    // ctSeparator) compare sulla linea solo se non e' vuota. DevExpress tiene
+    // nascosta la caption dei separatori (CaptionOptions.Visible = False di
+    // default): senza questa chiamata ogni titolo scritto nel dizionario
+    // restava invisibile.
+    class procedure ApplySeparatorCaption(Separator: TdxLayoutSeparatorItem; const Caption: string);
+
     // Costruisce il layout: righe root con wrap in pixel, gruppi con righe
     // interne a caratteri, filler, griglia opzionale (Props.SnapToGrid), poi
     // riapplica la struttura utente salvata (Props.Layout.SaveToLayout).
@@ -694,6 +701,12 @@ begin
 end;
 
 { TzCardLayoutBuilder }
+
+class procedure TzCardLayoutBuilder.ApplySeparatorCaption(Separator: TdxLayoutSeparatorItem; const Caption: string);
+begin
+  Separator.CaptionOptions.Text := Caption.Trim;
+  Separator.CaptionOptions.Visible := not Separator.CaptionOptions.Text.IsEmpty;
+end;
 
 class procedure TzCardLayoutBuilder.ClearGeneratedItems(LayoutControl: TdxLayoutControl);
 
@@ -1214,7 +1227,7 @@ var
   end;
 
   // --- Separatore ---
-  procedure AddSeparator;
+  procedure AddSeparator(field: TzLayoutFieldInfo);
   var
     sep: TdxLayoutSeparatorItem;
   begin
@@ -1224,6 +1237,8 @@ var
     sep.name := TzCardLayoutNames.Separator(CardName, RowIndex);
     sep.Parent := lc.items;
     sep.AlignHorz := ahClient;
+    // il titolo scritto nel dizionario prima non veniva mai passato alla linea
+    ApplySeparatorCaption(sep, field.DisplayLabel);
     sep.SetFlagUserDefined(false);
   end;
 
@@ -1955,7 +1970,7 @@ begin
         begin
           // Un separatore con Visible=false non va disegnato (come i campi e i ritorni a capo)
           if field.Visible then
-            AddSeparator;
+            AddSeparator(field);
           Continue;
         end;
 

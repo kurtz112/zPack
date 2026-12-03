@@ -1,7 +1,8 @@
 unit Test.zDbCard.Layout;
 
 // Test DUnitX per la logica pura di zDbCard.Layout: TzRowModel (metriche di
-// riga, wrap, snap a griglia) e TzCardLayoutNames (naming/estrazione item).
+// riga, wrap, snap a griglia) e TzCardLayoutNames (naming/estrazione item);
+// in piu' il titolo dei separatori, su un TdxLayoutControl senza finestra.
 // Nessuna form DevExpress e nessuna connessione Firebird: TzRowModel viene
 // costruito con AFont = nil, quindi valgono i fallback FONT_WIDTH (7 px) e
 // DEFAULT_LINE_HEIGHT (18 px) e tutti gli attesi sono calcolabili a mano.
@@ -11,6 +12,9 @@ interface
 uses
   System.SysUtils,
   DUnitX.TestFramework,
+  dxLayoutControl,
+  dxLayoutContainer,
+  zLayouts,
   zDbCard.Layout;
 
 type
@@ -175,6 +179,30 @@ type
     procedure RigaVuota_Vuota;
     [Test]
     procedure FixedPiuCorto_TrattatoComeNonFisso;
+  end;
+
+  // Requisito ZDBCARD-LAY-014 (titolo dei separatori) di
+  // zBase\_Specifiche\Layout della card.md. Il layout control non ha
+  // finestra: per creare un separatore e leggerne la caption non serve.
+  [TestFixture]
+  TTestTitoloSeparatore = class
+  private
+    FLayoutControl: TdxLayoutControl;
+    FSeparatore: TdxLayoutSeparatorItem;
+  public
+    [Setup]
+    procedure Setup;
+    [TearDown]
+    procedure TearDown;
+
+    [Test]
+    procedure ConEtichetta_TitoloVisibile;
+    [Test]
+    procedure EtichettaVuota_NessunTitolo;
+    [Test]
+    procedure SoliSpazi_NessunTitolo;
+    [Test]
+    procedure SpaziAiLati_Tolti;
   end;
 
 implementation
@@ -578,10 +606,54 @@ begin
   Verifica([5, 7], TzLayoutMetrics.JustifySpans([4, 6], [], 12));
 end;
 
+{ TTestTitoloSeparatore }
+
+procedure TTestTitoloSeparatore.Setup;
+begin
+  FLayoutControl := TdxLayoutControl.Create(nil);
+  FSeparatore := FLayoutControl.CreateItem(TzDxLayoutSeparatorItem) as TdxLayoutSeparatorItem;
+  FSeparatore.Parent := FLayoutControl.Items;
+end;
+
+procedure TTestTitoloSeparatore.TearDown;
+begin
+  // il separatore appartiene al layout control e se ne va con lui
+  FSeparatore := nil;
+  FreeAndNil(FLayoutControl);
+end;
+
+procedure TTestTitoloSeparatore.ConEtichetta_TitoloVisibile;
+begin
+  TzCardLayoutBuilder.ApplySeparatorCaption(FSeparatore, 'Pagamenti pagoPA');
+  Assert.AreEqual('Pagamenti pagoPA', FSeparatore.CaptionOptions.Text);
+  Assert.IsTrue(FSeparatore.CaptionOptions.Visible, 'il titolo deve comparire');
+end;
+
+procedure TTestTitoloSeparatore.EtichettaVuota_NessunTitolo;
+begin
+  TzCardLayoutBuilder.ApplySeparatorCaption(FSeparatore, '');
+  Assert.AreEqual('', FSeparatore.CaptionOptions.Text);
+  Assert.IsFalse(FSeparatore.CaptionOptions.Visible, 'senza etichetta resta la sola linea');
+end;
+
+procedure TTestTitoloSeparatore.SoliSpazi_NessunTitolo;
+begin
+  TzCardLayoutBuilder.ApplySeparatorCaption(FSeparatore, '   ');
+  Assert.IsFalse(FSeparatore.CaptionOptions.Visible, 'un''etichetta di soli spazi vale vuota');
+end;
+
+procedure TTestTitoloSeparatore.SpaziAiLati_Tolti;
+begin
+  TzCardLayoutBuilder.ApplySeparatorCaption(FSeparatore, '  Intestatario ');
+  Assert.AreEqual('Intestatario', FSeparatore.CaptionOptions.Text);
+  Assert.IsTrue(FSeparatore.CaptionOptions.Visible);
+end;
+
 initialization
   TDUnitX.RegisterTestFixture(TTestJustifySpans);
   TDUnitX.RegisterTestFixture(TTestRowModel);
   TDUnitX.RegisterTestFixture(TTestCardLayoutNames);
   TDUnitX.RegisterTestFixture(TTestLayoutCardAggiuntivi);
+  TDUnitX.RegisterTestFixture(TTestTitoloSeparatore);
 
 end.

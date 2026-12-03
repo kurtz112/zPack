@@ -2412,6 +2412,19 @@ begin
           ExpectRelation := False;
           var
           Relation := Tokens[Position];
+
+          // R-158 - 2026-12-02: routine di un package (PROFILER.STATEMENTS): il
+          // nome della relazione e' quello intero. Prima restava solo PROFILER, che
+          // nel dizionario e' anche il TableName delle funzioni del package
+          // (PROFILER.START_SESSION): SELECT * prendeva quei campi, la forma
+          // risultava completa e ogni colonna della vista era data per assente.
+          // Col nome intero i campi non si trovano e la forma resta incompleta.
+          while (TokenAt(Position + 1) = '.') and IsSqlWord(TokenAt(Position + 2)) do
+          begin
+            Relation := Relation + '.' + Tokens[Position + 2];
+            Inc(Position, 2);
+          end;
+
           Shape.RelationNames.Add(Relation);
           AddRelationName(Relation, Relation);
 

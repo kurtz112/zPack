@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-11
+// Ultima modifica: 2026-12-03
 // ---------------------------------------------------------------------------
 unit Pdf.Accessibile.FastReport;
 
@@ -57,14 +57,35 @@ type
     class function Esporta(Report: TfrxReport; Esportatore: TfrxPDFExport; Opzioni: TPdfOpzioniAccessibilita; out Esito: TPdfEsitoAccessibilita): TBytes; static;
   end;
 
+var
+  // Registro dei tempi, facoltativo: vero solo se la configurazione del database lo chiede (GEDO_CONFIG.LOG_TEMPI_STAMPA,
+  // lo imposta chi genera i PDF in serie). Spento (predefinito) non si legge l'orologio e le misure restano a zero.
+  RegistroTempiAttivo: Boolean;
+  // millisecondi delle tre fasi dell'ultima Esporta (a zero a registro spento)
+  ProfiloZoneMs: Double;
+  ProfiloEsportaMs: Double;
+  ProfiloCorreggiMs: Double;
+
+// orologio ad alta risoluzione in millisecondi; 0 se il registro dei tempi e' spento
+function ProfiloOraMs: Double;
+
 implementation
 
 uses
+  System.Diagnostics,
   System.Math,
   System.Character,
   System.Generics.Collections,
   System.Generics.Defaults,
   frxPreviewPages;
+
+function ProfiloOraMs: Double;
+begin
+  if RegistroTempiAttivo then
+    Result := TStopwatch.GetTimeStamp * 1000.0 / TStopwatch.Frequency
+  else
+    Result := 0;
+end;
 
 const
   // frxExportPDFHelpers.PDF_DIVIDER: da pixel FastReport (96 dpi) a punti PDF
@@ -468,7 +489,9 @@ var
   ZoneRapporto: TArray<TPdfRegolaZona>;
   AvvisiRapporto: TArray<string>;
   Flusso: TBytesStream;
+  OraInizio, OraZone, OraEsporta: Double;
 begin
+  OraInizio := ProfiloOraMs;
   if Trim(Esportatore.PageNumbers) <> '' then
   begin
     // le zone seguono la numerazione delle pagine preparate: con una selezione di pagine non coincide
@@ -483,6 +506,7 @@ begin
   end;
   if Opzioni.Titolo = '' then
     Opzioni.Titolo := Trim(Report.ReportOptions.Name);
+  OraZone := ProfiloOraMs;
   Flusso := TBytesStream.Create;
   try
     Esportatore.Stream := Flusso;
@@ -491,7 +515,11 @@ begin
     finally
       Esportatore.Stream := nil;
     end;
+    OraEsporta := ProfiloOraMs;
     result := TPdfAccessibile.CorreggiOppureOriginale(Copy(Flusso.Bytes, 0, Flusso.Size), Opzioni, Esito);
+    ProfiloZoneMs := OraZone - OraInizio;
+    ProfiloEsportaMs := OraEsporta - OraZone;
+    ProfiloCorreggiMs := ProfiloOraMs - OraEsporta;
   finally
     Flusso.Free;
   end;

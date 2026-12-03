@@ -943,8 +943,8 @@ begin
     Barra.EditValue := 50;
     Barra.Properties.OnEditValueChanged(Barra);
 
-    // fotografia: il simbolo e' aggiunto due volte; da capovolgere ('50%') alla correzione
-    Assert.AreEqual('50%%', Barra.Properties.Text);
+    // DIV-ICO-10 corretta il 2026-12-02: il simbolo compare una volta sola
+    Assert.AreEqual('50%', Barra.Properties.Text);
   finally
     Finestra.Free;
   end;

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-17
+// Ultima modifica: 2026-12-02
 // ---------------------------------------------------------------------------
 unit Test.zSystemVerifier.Lookup;
 
@@ -164,6 +164,11 @@ type
     procedure ColonneVistaLibera_SelectNonInterpretabile_NonScatta;
     [Test]
     procedure ColonneVistaDiLookup_ColonnaAssente_ContataUnaVolta;
+    // R-158 - 2026-12-02: SELECT * da una procedura selezionabile di un package
+    [Test]
+    procedure ColonneVistaLibera_ProceduraDiPackage_NonScatta;
+    [Test]
+    procedure ColonneVistaLibera_AsteriscoSuTabellaNota_Errore;
 
     // Mantis #6430 - 2026-11-17: righe di copia dei lookup
     [Test]
@@ -200,6 +205,8 @@ type
     procedure Commenti_NonContano;
     [Test]
     procedure TabellaDerivata_FormaIncompleta;
+    [Test]
+    procedure ProceduraDiPackage_NomeIntero;
   end;
 
 implementation
@@ -905,6 +912,32 @@ begin
   Assert.AreEqual(1, Quanti(vcLookupColumnsExist), 'la vista del lookup la guarda il controllo dei lookup: niente doppioni');
 end;
 
+// R-158 - 2026-12-02: FbProfiler.Results di Gesty legge SELECT * FROM
+// PROFILER.STATEMENTS(:PROFILE_ID). Nel dizionario PKG e' anche il TableName di
+// una funzione del package (come PROFILER.START_SESSION): prima SELECT * ne
+// prendeva i campi e ogni colonna della vista risultava assente.
+procedure TTestVerificaLookup.ColonneVistaLibera_ProceduraDiPackage_NonScatta;
+begin
+  NuovoDominio('PKG', 'ALTRA_FUNZIONE', ftLargeint, -1);
+  NuovaVistaLibera('CAMPO_DI_USCITA', True);
+  FSistema.zDataSets.get('Assistenti.Elenco', False).SQL_Select.Text := 'SELECT * FROM PKG.PROC(:P)';
+
+  EseguiColonne;
+
+  Assert.AreEqual(0, Quanti(vcLookupColumnsExist), 'i campi della procedura non si sanno: niente falsi allarmi');
+end;
+
+// Il caso sopra non deve spegnere il controllo sulle tabelle normali con SELECT *
+procedure TTestVerificaLookup.ColonneVistaLibera_AsteriscoSuTabellaNota_Errore;
+begin
+  NuovaVistaLibera('COLONNA_SPARITA', True);
+  FSistema.zDataSets.get('Assistenti.Elenco', False).SQL_Select.Text := 'SELECT * FROM ASSISTENTI';
+
+  EseguiColonne;
+
+  Assert.AreEqual(1, Quanti(vcLookupColumnsExist), 'ASSISTENTI e'' nel dizionario: la colonna sparita si segnala');
+end;
+
 // Mantis #6430 - 2026-11-17: "COMUNE_SIA=BELFIORE=" passava, il campo di origine
 // diventava "BELFIORE=" e la copia non avveniva
 procedure TTestVerificaLookup.Mappings_UnUgualeInPiu_Avviso;
@@ -1076,6 +1109,22 @@ begin
   Forma := TzSqlSelectShape.Parse('SELECT D.A FROM (SELECT T.A FROM T) D');
   try
     Assert.IsFalse(Forma.Complete);
+  finally
+    Forma.Free;
+  end;
+end;
+
+// R-158 - 2026-12-02: PACKAGE.PROCEDURA e' una relazione sola, alias compreso
+procedure TTestFormaDellaSelect.ProceduraDiPackage_NomeIntero;
+var
+  Forma: TzSqlSelectShape;
+begin
+  Forma := TzSqlSelectShape.Parse('SELECT R.* FROM PKG.PROC(:P) R WHERE R.ID = 1');
+  try
+    Assert.AreEqual(1, Forma.RelationNames.Count);
+    Assert.AreEqual('PKG.PROC', Forma.RelationNames[0]);
+    Assert.AreEqual('PKG.PROC', Forma.RelationOf('R'));
+    Assert.IsTrue(Forma.WhereWords.IndexOf('ID') >= 0, 'il WHERE si legge ancora');
   finally
     Forma.Free;
   end;

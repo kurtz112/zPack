@@ -14,7 +14,9 @@ uses
   zDocumentale.Conservazione.Nessuno,
   zDocumentale.Messaggi.Nessuno,
   // provider reali gia' in libreria
-  zDocumentale.Messaggi.Smtp;
+  zDocumentale.Messaggi.Smtp,
+  // ZC 02.12.2026: protocollo simulato per il banco di collaudo (inerte se non e' configurato)
+  zDocumentale.Protocollo.Simulato;
 
 
 // zDocumentale.Firma.SignHub,

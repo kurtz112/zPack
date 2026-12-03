@@ -1,8 +1,8 @@
 ---
 area: Icone, barre e inizializzazione dei controlli
 progetto: zBase
-aggiornato: 2026-11-01
-rilascio: OUT/20261101-specifiche-vive-zdx-dbmaster/001
+aggiornato: 2026-12-02
+rilascio: OUT/20261130-mailsms-in-wtservizio-wt/017
 ---
 
 # Icone, barre e inizializzazione dei controlli
@@ -244,7 +244,7 @@ Con `DatiCollegati` falso gli editor sono quelli liberi (`TcxTextEdit`, `TcxSpin
 - `ctCheckBox`: terzo stato non ammesso, didascalia vuota;
 - `ctImage`: adatta mantenendo le proporzioni, classe grafica `TdxSmartImage`, nessuna voce nel menu dell'immagine;
 - `ctHyperLink`: mai prefisso automatico (`upNever`), un clic basta;
-- `ctProgressBar`: il valore mostrato come testo con `%` (DIV-ICO-10);
+- `ctProgressBar`: il valore mostrato come testo seguito da un solo `%` (`66%`; valore nullo: `0%`);
 - `ctRating`: 10 elementi, conferma immediata;
 - `ctColorCombo`: gli stessi valori e gli stessi due gestori di `InitColorCombo` (ZBASE-ICO-015);
 - `ctCheckComboBox`: nessun testo per l'elenco vuoto, 12 righe, ridimensionabile, valore come elenco di indici, conferma immediata, separatore `; ` e i due gestori di conversione fra valore e stati;
@@ -368,7 +368,7 @@ Punti in cui il codice di oggi non fa ciò che chiaramente dovrebbe, o in cui un
 | DIV-ICO-7 🟡 (dedotta) | `GetCustomEditClass` restituisce nil per `ctGroupBox`, `ctButton`, `ctSeparator`, `ctLineBreak`; `zDbCard` chiama `dx.GetCustomEditClass(Tipo).Create(Card)` senza controllo | Un dominio del dizionario con uno di questi tipi su un campo dati farebbe una violazione di accesso invece di un errore comprensibile (non verificato che i chiamanti escludano i quattro tipi a monte) |
 | DIV-ICO-8 🟢 | Nel ramo `ctLookup` di `InitProperties` c'è `if ControlType = ctLookupHyperLink` con il pulsante a immagine: il tipo è gestito dal ramo `ctLookupExt, ctLookupHyperLink` e il controllo non può mai scattare | Codice morto che fa credere che le ricerche normali possano avere il pulsante di collegamento; i due rami sono duplicati quasi identici |
 | DIV-ICO-9 🟢 | `InitColorCombo`, `InitTimeEdit`, `DrawBandSeparator` (quattro versioni), `dxBarMouseDown` e `InitSeparator` non hanno chiamanti diretti (`InitSeparator` solo nelle copie di lavoro « - Mio» di `zDbCard`; `InitProperties` ripete le impostazioni di `InitTimeEdit` nel ramo `ctTime` invece di chiamarla; `RibbonSkinSelectorApplySkin` è collegato dal DFM o da codice non ricercabile con una ricerca di testo) | Codice che invecchia senza prove: `InitColorCombo`, `InitTimeEdit` e `InitDateEdit` ripetono i rami `ctColorCombo`, `ctTime` e `ctDate` di `InitProperties` e le copie possono divergere |
-| DIV-ICO-10 🟡 (dedotta) | `ProgressBarEditValueChanged` (collegato da `InitProperties` per `ctProgressBar`) scrive `s := s + '%'` e poi `Properties.Text := s + '%'` | Il testo della barra di avanzamento è `50%%` invece di `50%` (il commento dice che serve a mostrare il valore reale oltre 100) |
+| DIV-ICO-10 ✅ risolta il 2026-12-02 (rilascio `OUT/20261130-mailsms-in-wtservizio-wt/017`) | `ProgressBarEditValueChanged` (collegato da `InitProperties` per `ctProgressBar`) scriveva `s := s + '%'` e poi `Properties.Text := s + '%'` | Il testo della barra di avanzamento era `50%%` invece di `50%` (visto a video nella card del budget dei progetti di Gesty: `66%%`). Ora il simbolo compare una volta sola; il test `Divergenza_DIV_ICO_10_BarraDiAvanzamento_PercentualeDoppia` controlla `50%` |
 | DIV-ICO-11 🟢 | L'interruttore (`ctToggleSwitch`) scrive `Si` senza accento per il testo dell'acceso | Testo errato per l'utente: dovrebbe essere `Sì` |
 | DIV-ICO-12 🟢 (dedotta) | `CorrettoreAttivo` e `CorrettoreMotivo` non sono letti da nessuna parte in WT e Gesty; se il caricamento di un dizionario vero ma rovinato solleva un'eccezione, `CorrettoreMotivo` resta vuoto e l'eccezione esce da `InitSpellChecker` nel codice di avvio (`ConfigModule`) | La domanda «perché non mi segna gli errori?» per cui le proprietà sono nate non ha ancora una risposta visibile all'utente |
 | DIV-ICO-13 🟢 (dedotta) | `InitRegExprDateEditMask` cerca `'eom'` nella maschera di DevExpress e inserisce dopo la sua posizione senza controllare che la voce esista; chiamata due volte inserisce due volte | Con una versione di DevExpress che cambi la maschera, le scorciatoie `D` e `l` finirebbero in un punto sbagliato e la maschera sarebbe rovinata senza errore; oggi parte una sola volta all'avvio |

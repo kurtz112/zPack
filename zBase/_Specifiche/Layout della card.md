@@ -1,8 +1,8 @@
 ---
 area: Layout della card
 progetto: zBase
-aggiornato: 2026-11-19
-rilascio: OUT/20261119-card-chiavi-e-righe-a-bordo-uniforme/002
+aggiornato: 2026-12-02
+rilascio: OUT/20261130-mailsms-in-wtservizio-wt/012
 ---
 
 # Layout della card
@@ -11,7 +11,7 @@ Questa specifica descrive come `TzDbCard` dispone i campi in righe dentro il `Td
 
 **Come funziona.** Un campo occupa una «dimensione» in caratteri (`Size`), che il modello converte in pixel con la larghezza di un carattere (7 px di riserva, oppure misurata sul font reale). La riga radice ha una capacità in pixel (`RowMaxPx`) e in caratteri (`RowMaxSize`). `Build` lavora in due passate: prima crea i gruppi (`ctGroupBox`, `ctCheckGroupBox`), poi i campi, che fluiscono in righe orizzontali e vanno a capo quando la riga è piena. Con `SnapToGrid` le larghezze si agganciano a `ColCount` colonne esatte con i gutter veri; senza griglia vale il calcolo a caratteri. Con la griglia e `JustifyRows` una riga quasi piena si allarga fino al bordo destro (ZDBCARD-LAY-012). Alla fine si riapplica la struttura salvata dall'utente (`Props.Layout.SaveToLayout`).
 
-**Test che coprono quest'area.** `Test.zDbCard.Layout` (metriche di `TzRowModel`, nomi di `TzCardLayoutNames`, `GridColumnEdge`, `SuggestedWidth`, `JustifySpans`, fotografia di DIV-LAY-1) e `Test.zDbCard.Estrazioni` (`TzDialogWidthModel`). Il `Build` vero richiede un `TdxLayoutControl` con finestra e non ha test automatici: si prova sul banco.
+**Test che coprono quest'area.** `Test.zDbCard.Layout` (metriche di `TzRowModel`, nomi di `TzCardLayoutNames`, `GridColumnEdge`, `SuggestedWidth`, `JustifySpans`, fotografia di DIV-LAY-1, titolo dei separatori con `ApplySeparatorCaption`) e `Test.zDbCard.Estrazioni` (`TzDialogWidthModel`). Il `Build` vero richiede un `TdxLayoutControl` con finestra e non ha test automatici: si prova sul banco.
 
 ## ZDBCARD-LAY-001 Metriche della riga
 `TzRowModel.Create(DlgWidth, Font)` calcola la capacità della riga: `RowMaxPx = Max(0, DlgWidth - 20 - 20)` (margine `H_MARGIN` e scrollbar `VSCROLLBAR_WIDTH`) e `RowMaxSize = Max(20, RowMaxPx div CharWidth)`. Con `DlgWidth <= 0` la larghezza non è nota: `RowMaxSize = 130` (`FALLBACK_ROW_SIZE`) e `RowMaxPx = 130 * CharWidth`. `CreateFromAreaWidth` prende invece un'area già al netto dei margini (nessuna sottrazione). Senza font `CharWidth = 7` e `LineHeight = 18`; con un font la larghezza è la media su venti caratteri campione (minimo 4) e l'altezza è quella del testo più 1 (minimo 12), così le unità seguono corpo e DPI del frame.
@@ -95,7 +95,7 @@ Gli elementi creati dal controller hanno nomi fissi, che includono il nome della
 - **Allora** vale 300
 
 ## ZDBCARD-LAY-008 Righe radice e andata a capo
-`Build` crea per ogni riga radice un gruppo orizzontale senza bordo e senza caption. I campi visibili (con un controllo, `EditControl` o `FallbackControl`) fluiscono nella riga; si va a capo quando l'elemento non ci sta, quando il campo ha `rpForceNewLine` (se la riga ha già contenuto), o per un `ctLineBreak` visibile (`FlushRow`; con `Group` valorizzato chiude invece la riga interna di quel gruppo). Un `ctSeparator` chiude la riga e crea un elemento separatore a tutta larghezza (`sep_`). Una riga di campi si chiude con un riempitivo che assorbe lo spazio residuo (capacità meno la posizione del prossimo elemento in modalità griglia; senza griglia capacità meno somma delle larghezze meno un gutter per campo), creato solo se positivo; una riga di gruppi non ha riempitivo, perché i gruppi riempiono la larghezza. Gli elementi invisibili non producono niente. Gli elementi generati sono marcati non definiti dall'utente (`SetFlagUserDefined(false)`), così `ClearGeneratedItems` li toglie al ricostruire senza distruggere i controlli ospitati.
+`Build` crea per ogni riga radice un gruppo orizzontale senza bordo e senza caption. I campi visibili (con un controllo, `EditControl` o `FallbackControl`) fluiscono nella riga; si va a capo quando l'elemento non ci sta, quando il campo ha `rpForceNewLine` (se la riga ha già contenuto), o per un `ctLineBreak` visibile (`FlushRow`; con `Group` valorizzato chiude invece la riga interna di quel gruppo). Un `ctSeparator` chiude la riga e crea un elemento separatore a tutta larghezza (`sep_`), con il titolo di ZDBCARD-LAY-014. Una riga di campi si chiude con un riempitivo che assorbe lo spazio residuo (capacità meno la posizione del prossimo elemento in modalità griglia; senza griglia capacità meno somma delle larghezze meno un gutter per campo), creato solo se positivo; una riga di gruppi non ha riempitivo, perché i gruppi riempiono la larghezza. Gli elementi invisibili non producono niente. Gli elementi generati sono marcati non definiti dall'utente (`SetFlagUserDefined(false)`), così `ClearGeneratedItems` li toglie al ricostruire senza distruggere i controlli ospitati.
 
 ### Scenario: campo che non ci sta
 - **Dato** una riga già piena di campi
@@ -167,6 +167,19 @@ Il blocco di impaginazione è lo stesso nei due menu: «Griglia a colonne» acce
 - **Dato** un utente che non è amministratore
 - **Quando** apre il menu della card o di un campo
 - **Allora** non vede nessun comando di impaginazione
+
+## ZDBCARD-LAY-014 Titolo dei separatori
+Il separatore mostra sulla linea l'etichetta del suo `ctSeparator` (`DisplayLabel`, quella che l'amministratore scrive quando aggiunge il separatore dal menu del campo). `TzCardLayoutBuilder.ApplySeparatorCaption` toglie gli spazi ai lati e accende il titolo solo se ne resta del testo; un'etichetta vuota o di soli spazi lascia la sola linea. Il titolo va acceso in modo esplicito perché DevExpress tiene nascosta la caption dei separatori (`CaptionOptions.Visible` falso per default): fino al rilascio `OUT/20261130-mailsms-in-wtservizio-wt/012` nessun separatore mostrava il titolo, anche se il dizionario lo conteneva (717 separatori con etichetta in WT e 286 in Gesty, contati il 2026-12-02).
+
+### Scenario: separatore con titolo
+- **Dato** un `ctSeparator` con etichetta «Pagamenti pagoPA»
+- **Quando** si costruisce la card
+- **Allora** la linea del separatore porta il titolo «Pagamenti pagoPA»
+
+### Scenario: separatore senza etichetta
+- **Dato** un `ctSeparator` con etichetta vuota
+- **Quando** si costruisce la card
+- **Allora** compare la sola linea, senza titolo
 
 ## Divergenze note
 

@@ -525,18 +525,8 @@ procedure TFrameTreeList.TreeListDragOver(Sender, Source: TObject; X, Y: Integer
 var
   TargetNode, SourceNode: TcxTreeListNode;
 begin
-  if (Y < 15) then
-  begin
-    SendMessage(TreeList.Handle, WM_VSCROLL, SB_LINEUP, 0);
-    Application.ProcessMessages;
-  end
-  else
-    if (TreeList.Height - Y < 15) then
-    begin
-      SendMessage(TreeList.Handle, WM_VSCROLL, SB_LINEDOWN, 0);
-      Application.ProcessMessages;
-    end;
-
+  // Mantis #373 - 2026-12-02: tolto lo scorrimento manuale con ProcessMessages, causava violazione di accesso nell'autoscroll della TreeList.
+  // ProcessMessages elaborava un dsDragLeave prima che DevExpress finisse il dsDragMove; la TreeList scorre gia' da se' durante il trascinamento.
   Accept := False;
 
   if Sender <> TreeList then

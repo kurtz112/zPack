@@ -4554,8 +4554,7 @@ begin
   else
     s := ProgressBar.EditValue;
 
-  s := s + '%';
-
+  // ZC 02.12.2026: il simbolo veniva aggiunto due volte ("66%%"), DIV-ICO-10
   ProgressBar.Properties.Text := s + '%';
 end;
 

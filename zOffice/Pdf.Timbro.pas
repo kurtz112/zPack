@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-13
+// Ultima modifica: 2026-12-01
 // ---------------------------------------------------------------------------
 unit Pdf.Timbro;
 
@@ -12,9 +12,12 @@ unit Pdf.Timbro;
 // sezione della tabella dei riferimenti (xref) e un nuovo trailer con /Prev.
 //
 // Cosa si aggiunge:
-//  - un font Type1 standard Helvetica con codifica WinAnsiEncoding (non
-//    incorporato: e' uno dei 14 font che ogni lettore PDF possiede; per questo
-//    un PDF/A non resta conforme dopo il timbro);
+//  - il font del timbro. Di norma Arial incorporato in sottoinsieme (unit
+//    Pdf.FontIncorporato: solo i glifi del testo, font TrueType simbolico con
+//    mappa ToUnicode), cosi' un PDF/A resta conforme dopo il timbro. Se Arial
+//    non si legge da Windows, o con FontIncorporato = False, si ripiega
+//    sull'Helvetica standard con codifica WinAnsiEncoding, non incorporata
+//    (comportamento precedente: un PDF/A non resta conforme);
 //  - un flusso con il solo operatore "q" e uno con "Q" seguito dal timbro,
 //    messi prima e dopo i contenuti originali della pagina: lo stato grafico
 //    lasciato dai contenuti originali non influisce sul timbro;
@@ -62,6 +65,9 @@ type
     SpessoreBordo: Double;
     // Fondo bianco pieno sotto il testo, per coprire cio' che sta sotto
     FondoBianco: Boolean;
+    // Arial incorporato in sottoinsieme invece dell'Helvetica standard (vedi sopra). Il testo e la sua larghezza non
+    // cambiano: Arial ha le stesse metriche di Helvetica
+    FontIncorporato: Boolean;
     class function Predefinite: TPdfTimbroOpzioni; static;
   end;
 
@@ -82,7 +88,9 @@ implementation
 uses
   System.Math,
   System.IOUtils,
-  Pdf.Oggetti;
+  System.ZLib,
+  Pdf.Oggetti,
+  Pdf.FontIncorporato;
 
 const
   MillimetriInPunti = 72 / 25.4;
@@ -283,6 +291,7 @@ begin
   Result.MargineInternoMm := 1.5;
   Result.SpessoreBordo := 0.75;
   Result.FondoBianco := True;
+  Result.FontIncorporato := True;
 end;
 
 // ---------------------------------------------------------------------------
@@ -631,8 +640,120 @@ begin
     raise EPdfTimbro.Create('/Contents della prima pagina non valido');
 end;
 
+// Codici WinAnsi usati dal testo del timbro (senza i caratteri di controllo)
+function CodiciUsati(const Opzioni: TPdfTimbroOpzioni): TBytes;
+var
+  Riga: string;
+  Codice: Byte;
+begin
+  Result := nil;
+  for Riga in Opzioni.Righe do
+    for Codice in CodificaWinAnsi(Riga) do
+      if Codice >= 32 then
+        Result := Result + [Codice];
+end;
+
+function ComprimiFlate(const Dati: TBytes): TBytes;
+var
+  Uscita: TBytesStream;
+  Compressore: TZCompressionStream;
+begin
+  Uscita := TBytesStream.Create;
+  try
+    Compressore := TZCompressionStream.Create(Uscita);
+    try
+      if Length(Dati) > 0 then
+        Compressore.WriteBuffer(Dati[0], Length(Dati));
+    finally
+      // la chiusura scrive la coda del flusso compresso
+      Compressore.Free;
+    end;
+    Result := Copy(Uscita.Bytes, 0, Uscita.Size);
+  finally
+    Uscita.Free;
+  end;
+end;
+
+// Scrive il font Arial incorporato: dizionario del font (numero NumeroFont), descrittore, programma TrueType
+// compresso e mappa ToUnicode
+procedure ScriviFontIncorporato(Scrittore: TPdfScrittoreIncrementale; NumeroFont: Integer; const Sottoinsieme: TPdfSottoinsiemeFont);
+var
+  NumeroDescrittore: Integer;
+  NumeroProgramma: Integer;
+  NumeroUnicode: Integer;
+  Font: TPdfValore;
+  Descrittore: TPdfValore;
+  Casella: TPdfValore;
+  Larghezze: TPdfValore;
+  Flusso: TPdfValore;
+  Dizionario: TPdfValore;
+  Indice: Integer;
+begin
+  NumeroDescrittore := Scrittore.NuovoNumero;
+  NumeroProgramma := Scrittore.NuovoNumero;
+  NumeroUnicode := Scrittore.NuovoNumero;
+
+  Font := TPdfValore.NuovoDizionario;
+  try
+    Font.Imposta('Type', TPdfValore.Nome('Font'));
+    Font.Imposta('Subtype', TPdfValore.Nome('TrueType'));
+    Font.Imposta('BaseFont', TPdfValore.Nome(RawByteString(Sottoinsieme.NomeBase)));
+    Font.Imposta('FirstChar', TPdfValore.Intero(Sottoinsieme.PrimoCodice));
+    Font.Imposta('LastChar', TPdfValore.Intero(Sottoinsieme.UltimoCodice));
+    Larghezze := TPdfValore.NuovoArray;
+    Font.Imposta('Widths', Larghezze);
+    for Indice := 0 to High(Sottoinsieme.Larghezze) do
+      Larghezze.Aggiungi(TPdfValore.Intero(Sottoinsieme.Larghezze[Indice]));
+    Font.Imposta('FontDescriptor', TPdfValore.Riferimento(NumeroDescrittore, 0));
+    Font.Imposta('ToUnicode', TPdfValore.Riferimento(NumeroUnicode, 0));
+    Scrittore.ScriviOggetto(NumeroFont, 0, Font);
+  finally
+    Font.Free;
+  end;
+
+  Descrittore := TPdfValore.NuovoDizionario;
+  try
+    Descrittore.Imposta('Type', TPdfValore.Nome('FontDescriptor'));
+    Descrittore.Imposta('FontName', TPdfValore.Nome(RawByteString(Sottoinsieme.NomeBase)));
+    // 4 = simbolico: i codici del testo sono quelli della cmap (1,0) del sottoinsieme, senza /Encoding
+    Descrittore.Imposta('Flags', TPdfValore.Intero(4));
+    Casella := TPdfValore.NuovoArray;
+    Descrittore.Imposta('FontBBox', Casella);
+    for Indice := 0 to 3 do
+      Casella.Aggiungi(TPdfValore.Intero(Sottoinsieme.CasellaFont[Indice]));
+    Descrittore.Imposta('ItalicAngle', TPdfValore.Intero(0));
+    Descrittore.Imposta('Ascent', TPdfValore.Intero(Sottoinsieme.Ascendente));
+    Descrittore.Imposta('Descent', TPdfValore.Intero(Sottoinsieme.Discendente));
+    Descrittore.Imposta('CapHeight', TPdfValore.Intero(Sottoinsieme.AltezzaMaiuscole));
+    Descrittore.Imposta('StemV', TPdfValore.Intero(80));
+    Descrittore.Imposta('FontFile2', TPdfValore.Riferimento(NumeroProgramma, 0));
+    Scrittore.ScriviOggetto(NumeroDescrittore, 0, Descrittore);
+  finally
+    Descrittore.Free;
+  end;
+
+  Dizionario := TPdfValore.NuovoDizionario;
+  Dizionario.Imposta('Length1', TPdfValore.Intero(Length(Sottoinsieme.Programma)));
+  Dizionario.Imposta('Filter', TPdfValore.Nome('FlateDecode'));
+  Flusso := TPdfValore.Flusso(Dizionario, ComprimiFlate(Sottoinsieme.Programma));
+  try
+    Scrittore.ScriviOggetto(NumeroProgramma, 0, Flusso);
+  finally
+    Flusso.Free;
+  end;
+
+  Flusso := NuovoFlusso(MappaToUnicode(Sottoinsieme));
+  try
+    Scrittore.ScriviOggetto(NumeroUnicode, 0, Flusso);
+  finally
+    Flusso.Free;
+  end;
+end;
+
 function EseguiTimbro(const Origine: TBytes; const Opzioni: TPdfTimbroOpzioni): TBytes;
 var
+  Sottoinsieme: TPdfSottoinsiemeFont;
+  Incorporato: Boolean;
   Documento: TPdfDocumento;
   Scrittore: TPdfScrittoreIncrementale;
   Pagina: TPaginaTimbro;
@@ -651,6 +772,18 @@ var
 begin
   NuovaPagina := nil;
   Scrittore := nil;
+
+  // Arial incorporato; se Windows non lo da' il timbro si fa lo stesso, con l'Helvetica standard
+  Incorporato := False;
+  if Opzioni.FontIncorporato then
+    try
+      Sottoinsieme := SottoinsiemeArial(CodiciUsati(Opzioni));
+      Incorporato := True;
+    except
+      on EPdfFontIncorporato do
+        Incorporato := False;
+    end;
+
   Documento := TPdfDocumento.Create(Origine, True);
   try
     Pagina := PrimaPagina(Documento);
@@ -709,15 +842,20 @@ begin
 
     Scrittore.ScriviOggetto(Pagina.Numero, Pagina.Generazione, NuovaPagina);
 
-    Font := TPdfValore.NuovoDizionario;
-    try
-      Font.Imposta('Type', TPdfValore.Nome('Font'));
-      Font.Imposta('Subtype', TPdfValore.Nome('Type1'));
-      Font.Imposta('BaseFont', TPdfValore.Nome('Helvetica'));
-      Font.Imposta('Encoding', TPdfValore.Nome('WinAnsiEncoding'));
-      Scrittore.ScriviOggetto(NumeroFont, 0, Font);
-    finally
-      Font.Free;
+    if Incorporato then
+      ScriviFontIncorporato(Scrittore, NumeroFont, Sottoinsieme)
+    else
+    begin
+      Font := TPdfValore.NuovoDizionario;
+      try
+        Font.Imposta('Type', TPdfValore.Nome('Font'));
+        Font.Imposta('Subtype', TPdfValore.Nome('Type1'));
+        Font.Imposta('BaseFont', TPdfValore.Nome('Helvetica'));
+        Font.Imposta('Encoding', TPdfValore.Nome('WinAnsiEncoding'));
+        Scrittore.ScriviOggetto(NumeroFont, 0, Font);
+      finally
+        Font.Free;
+      end;
     end;
 
     Flusso := NuovoFlusso(AperturaFlusso);

@@ -141,6 +141,22 @@ type
     procedure TabChanging(Sender: TObject; ANewTabIndex: Integer; var Allow: boolean);
     procedure TabChanged(Sender: TObject);
   private
+    // Mantis #7606 - 2026-12-02: disegno del layout sospeso durante il cambio di
+    // linguetta (vedi SospendiDisegno)
+    FDisegnoSospeso: boolean;
+    // Mantis #7606 - 2026-12-02: rete di sicurezza a tempo (vedi SospendiDisegno)
+    FTimerDisegno: TTimer;
+    FProfonditaTabChanged: Integer;
+    // Mantis #7606 - 2026-12-02: finestra di attesa a video durante il
+    // caricamento di una pagina (vedi MostraAttesa)
+    FAttesaMostrata: boolean;
+    procedure TimerDisegnoTimer(Sender: TObject);
+    procedure AvviaReteDiSicurezza;
+    procedure RiprendiDisegno;
+    function ControlliDaCreare(CustomItem: TdxCustomLayoutItem): boolean;
+    procedure MostraAttesa;
+    procedure NascondiAttesa;
+  private
     // Mantis #367 - 2026-11-27: gruppi a schede delle pagine non attive, nascosti
     // dal controller perche' le loro linguette non rubino il clic (vedi
     // AggiornaGruppiNascosti). Per nome: Pack puo' liberare gli elementi.
@@ -253,6 +269,10 @@ type
   public
     property TabChangingProc: TFunc<TdxLayoutGroup, Integer, boolean> read FTabChangingProc write FTabChangingProc;
     property TabChangedProc: TProc<TdxLayoutGroup> read FTabChangedProc write FTabChangedProc;
+    // Mantis #7606 - 2026-12-02: per il cambio di linguetta fatto da codice
+    // (Group.ItemIndex := N), che non passa da TabChanging: chiamarla subito
+    // prima dell'assegnazione, la riprende TabChanged.
+    procedure SospendiDisegno;
   end;
 
   TzFormController = class(TComponent)
@@ -401,7 +421,8 @@ uses
   zBaseLib,
   zRestrictions.Types,
   zLocalizer,
-  zLocalizer.Utils;
+  zLocalizer.Utils,
+  zz.SplashWait;
 
 { TLayoutController }
 
@@ -456,6 +477,10 @@ begin
   FSkipSelectFirstNode := False;
   FTabChangedProc := nil;
   FTabChangingProc := nil;
+  FDisegnoSospeso := False;
+  FTimerDisegno := nil;
+  FProfonditaTabChanged := 0;
+  FAttesaMostrata := False;
   FPendingMaintenanceOp := lmoNone;
 
   Comps := TList<TComponent>.Create;
@@ -476,6 +501,9 @@ begin
   FIsDestroying := True;
 
   TThread.RemoveQueuedEvents(ExecutePendingMaintenance);
+  FreeAndNil(FTimerDisegno);
+  // Mantis #7606 - 2026-12-02: form chiusa a caricamento in corso
+  NascondiAttesa;
   if assigned(FdxLayoutControl) then
     TzLayoutMaintenanceRegistry.UnregisterHandler(FdxLayoutControl);
 
@@ -3121,10 +3149,24 @@ begin
         SiFormController.LogColored(TColors.Bisque, 'TabChanging');
 
         if not CreatingControls then
+        begin
+          // Mantis #7606 - 2026-12-02: attesa a video solo se la pagina va
+          // costruita (prima visita), cosi' i cambi veloci non lampeggiano
+          if ControlliDaCreare(Group.Items[ANewTabIndex]) then
+            MostraAttesa;
           CreateItemControls(Group.Items[ANewTabIndex]);
+        end;
 
         if assigned(FTabChangingProc) then
           Allow := TabChangingProc(Group, ANewTabIndex);
+
+        // Mantis #7606 - 2026-12-02: cambio accettato, la pagina nuova non si
+        // dipinge finche' TabChanged non ha finito (vedi SospendiDisegno).
+        // Cambio rifiutato: TabChanged non arriva, l'attesa si chiude qui
+        if Allow then
+          SospendiDisegno
+        else
+          NascondiAttesa;
       end;
   end;
 
@@ -3137,30 +3179,210 @@ var
 begin
   SiFormController.EnterMethod(Self, 'TabChanged');;
 
-  // se chiamato da codice non chiama Changing
-  if Sender is TdxLayoutGroup then
-  begin
-    Group := TdxLayoutGroup(Sender);
+  // Mantis #7606 - 2026-12-02: il disegno riprende anche se la form solleva
+  // un'eccezione in TabChangedProc, altrimenti il layout resterebbe congelato.
+  // Riprende solo il TabChanged piu' esterno: uno annidato (linguetta interna
+  // attivata durante il cambio) lo riaccenderebbe prima del ricalcolo
+  Inc(FProfonditaTabChanged);
+  try
+    // se chiamato da codice non chiama Changing
+    if Sender is TdxLayoutGroup then
+    begin
+      Group := TdxLayoutGroup(Sender);
 
-    // Mantis #367 - 2026-11-27: prima dei controlli, cosi' i gruppi a schede
-    // della pagina appena attivata sono gia' visibili quando si aprono i dataset
-    if Group.LayoutDirection = ldTabbed then
-      AggiornaGruppiNascosti;
+      // Mantis #367 - 2026-11-27: prima dei controlli, cosi' i gruppi a schede
+      // della pagina appena attivata sono gia' visibili quando si aprono i dataset
+      if Group.LayoutDirection = ldTabbed then
+        AggiornaGruppiNascosti;
 
-    if Group.LayoutDirection = ldTabbed then
-      if not Group.TabbedOptions.HideTabs then
-      begin
-        SiFormController.LogColored(TColors.Bisque, 'TabChanged');
+      if Group.LayoutDirection = ldTabbed then
+        if not Group.TabbedOptions.HideTabs then
+        begin
+          SiFormController.LogColored(TColors.Bisque, 'TabChanged');
 
-        if not CreatingControls then
-          CreateItemControls(Group.Items[Group.ItemIndex]);
+          if not CreatingControls then
+          begin
+            // Mantis #7606 - 2026-12-02: cambio di pagina da codice (senza
+            // TabChanging), per esempio il doppio clic dall'elenco
+            if ControlliDaCreare(Group.Items[Group.ItemIndex]) then
+              MostraAttesa;
+            CreateItemControls(Group.Items[Group.ItemIndex]);
+          end;
 
-        if assigned(FTabChangedProc) then
-          TabChangedProc(Group);
-      end;
+          if assigned(FTabChangedProc) then
+            TabChangedProc(Group);
+        end;
+    end;
+  finally
+    Dec(FProfonditaTabChanged);
+    if FProfonditaTabChanged = 0 then
+    begin
+      RiprendiDisegno;
+      // Mantis #7606 - 2026-12-02: dopo il ridisegno, cosi' l'attesa sparisce
+      // quando la pagina e' gia' a video con le altezze finali
+      NascondiAttesa;
+    end;
   end;
 
   SiFormController.LeaveMethod(Self, 'TabChanged');
+end;
+
+procedure TLayoutController.SospendiDisegno;
+// Mantis #7606 - 2026-12-02: al cambio di linguetta DevExpress dipinge subito la
+// pagina nuova (TdxCustomLayoutGroup.SetTabIndex -> Changed -> Container.Update)
+// con le altezze della pagina precedente; poi TabChangedProc della form
+// ridimensiona i gruppi e ogni SizeOptions.Height provoca un altro ridisegno
+// sincrono. L'utente vede la pagina e poi le altezze che si sistemano.
+// WM_SETREDRAW ferma solo il disegno: il layout continua a calcolarsi, i
+// ViewInfo restano validi (CalcDialogHeight delle card, misure della form) e
+// alla ripresa c'e' un solo ridisegno, con le altezze finali.
+// BeginUpdate del layout non va bene: fermerebbe anche i calcoli.
+begin
+  if FDisegnoSospeso or IsDestroying then
+    Exit;
+  if not assigned(FdxLayoutControl) or not FdxLayoutControl.HandleAllocated then
+    Exit;
+  // WM_SETREDRAW con TRUE rende visibile la finestra: si sospende solo quella
+  // gia' visibile, cosi' la ripresa non mostra un layout nascosto
+  if not IsWindowVisible(FdxLayoutControl.Handle) then
+    Exit;
+
+  SendMessage(FdxLayoutControl.Handle, WM_SETREDRAW, 0, 0);
+  FDisegnoSospeso := True;
+
+  // Rete di sicurezza: se il cambio di linguetta non arriva a TabChanged
+  // (eccezione dentro DevExpress), il disegno riprende da se' dopo qualche
+  // secondo invece di restare sospeso. Mai TThread.ForceQueue: CreateItemControls
+  // chiama Application.ProcessMessages dentro TabChanged, che eseguirebbe la
+  // coda e riaccenderebbe il disegno prima del ricalcolo delle altezze (primo
+  // rilascio del ticket, provato senza effetto).
+  AvviaReteDiSicurezza;
+end;
+
+procedure TLayoutController.AvviaReteDiSicurezza;
+// Mantis #7606 - 2026-12-02: (ri)parte il conto alla rovescia che riaccende il
+// disegno e chiude l'attesa se TabChanged non arriva (vedi SospendiDisegno)
+begin
+  if not assigned(FTimerDisegno) then
+  begin
+    FTimerDisegno := TTimer.Create(nil);
+    FTimerDisegno.Enabled := False;
+    FTimerDisegno.Interval := 3000;
+    FTimerDisegno.OnTimer := TimerDisegnoTimer;
+  end;
+  FTimerDisegno.Enabled := False;
+  FTimerDisegno.Enabled := True;
+end;
+
+procedure TLayoutController.TimerDisegnoTimer(Sender: TObject);
+// Mantis #7606 - 2026-12-02: rete di sicurezza di SospendiDisegno e MostraAttesa
+begin
+  RiprendiDisegno;
+  NascondiAttesa;
+end;
+
+function TLayoutController.ControlliDaCreare(CustomItem: TdxCustomLayoutItem): boolean;
+// Mantis #7606 - 2026-12-02: vero se CreateItemControls costruira' almeno un
+// controllo nella pagina. Stessi criteri di CreateCtrl: un elemento che resta
+// senza controllo per scelta (accesso negato, lookup, ctNull) non conta,
+// altrimenti l'attesa comparirebbe a ogni visita della pagina
+var
+  i: Integer;
+  Group: TdxLayoutGroup;
+  item: TdxLayoutItem;
+  DbCtrl: TzDiagramDataSet.TzDiagramCtrl;
+begin
+  result := False;
+  if IsDestroying or not assigned(CustomItem) then
+    Exit;
+
+  if CustomItem is TdxLayoutItem then
+  begin
+    item := TdxLayoutItem(CustomItem);
+    if item.Control <> nil then
+      Exit;
+    if not dictLayoutItems.TryGetValue(item, DbCtrl) then
+      Exit;
+    if DbCtrl.zDiagramDataSet.ActualAccessLevel = alNone then
+      Exit;
+    if DbCtrl.zDiagramDataSet.IsLookupDataSet then
+      Exit;
+    result := DbCtrl.zComponentType <> ctNull;
+  end
+  else
+    if CustomItem is TdxLayoutGroup then
+    begin
+      Group := TdxLayoutGroup(CustomItem);
+
+      // Stesso percorso di enumCreateNeededControls: di un gruppo a schede
+      // conta solo la pagina attiva
+      if Group.LayoutDirection = ldTabbed then
+      begin
+        if Group.Count > 0 then
+        begin
+          if Group.ItemIndex >= 0 then
+            result := ControlliDaCreare(Group.Items[Group.ItemIndex])
+          else
+            result := ControlliDaCreare(Group.Items[0]);
+        end;
+      end
+      else
+        for i := 0 to Group.Count - 1 do
+          if ControlliDaCreare(Group.Items[i]) then
+            Exit(True);
+    end;
+end;
+
+procedure TLayoutController.MostraAttesa;
+// Mantis #7606 - 2026-12-02: finestra di attesa di zPack (TSmartWaitForm)
+// sopra il layout mentre la pagina si costruisce e apre i dataset. Disegna in
+// un thread suo, quindi si anima anche col thread principale occupato e non
+// risente di WM_SETREDRAW, che ferma solo il layout. Una sola per cambio di
+// pagina: TabChanging e TabChanged la chiedono entrambi.
+begin
+  if FAttesaMostrata or IsDestroying then
+    Exit;
+  if not assigned(FdxLayoutControl) or not FdxLayoutControl.HandleAllocated then
+    Exit;
+  if not IsWindowVisible(FdxLayoutControl.Handle) then
+    Exit;
+
+  FAttesaMostrata := True;
+  // Testo vuoto in un'attesa annidata: tiene il messaggio di quella esterna
+  // (stessa regola di StartWait in zWaitFrm)
+  if TSmartWaitForm.IsShowing then
+    TSmartWaitForm.Show(FdxLayoutControl, '')
+  else
+    TSmartWaitForm.Show(FdxLayoutControl, 'Attendere...');
+
+  AvviaReteDiSicurezza;
+end;
+
+procedure TLayoutController.NascondiAttesa;
+// Mantis #7606 - 2026-12-02: vedi MostraAttesa. Hide senza ForceHide: scala
+// solo la Show di questo cambio di pagina, un'attesa esterna resta a video
+begin
+  if not FAttesaMostrata then
+    Exit;
+  FAttesaMostrata := False;
+  TSmartWaitForm.Hide;
+end;
+
+procedure TLayoutController.RiprendiDisegno;
+// Mantis #7606 - 2026-12-02: vedi SospendiDisegno
+begin
+  if assigned(FTimerDisegno) then
+    FTimerDisegno.Enabled := False;
+
+  if not FDisegnoSospeso then
+    Exit;
+  FDisegnoSospeso := False;
+
+  if IsDestroying or not assigned(FdxLayoutControl) or not FdxLayoutControl.HandleAllocated then
+    Exit;
+
+  SendMessage(FdxLayoutControl.Handle, WM_SETREDRAW, 1, 0);
+  RedrawWindow(FdxLayoutControl.Handle, nil, 0, RDW_ERASE or RDW_FRAME or RDW_INVALIDATE or RDW_ALLCHILDREN or RDW_UPDATENOW);
 end;
 
 procedure TLayoutController.TreeWidthChanged(Sender: TObject; const NewWidth: Integer);

@@ -36,7 +36,8 @@ uses
   zOffice.Reports.BatchController,
   zFileSystem,
   zMsg,
-  zProgressBox;
+  zProgressBox,
+  Pdf.Accessibile.FastReport;
 
 type
   TzBatchBeforePrintProc = TFunc<string, Boolean>;
@@ -114,6 +115,15 @@ type
       read FAfterPrint write FAfterPrint;
   end;
 
+var
+  // Registro dei tempi (facoltativo, si accende con RegistroTempiAttivo di Pdf.Accessibile.FastReport):
+  // millisecondi dell'ultimo ExportPdf. A registro spento restano a zero.
+  ProfiloPrepareMs: Double;
+  ProfiloScritturaMs: Double;
+  ProfiloLiberaMs: Double;
+  // orologio all'inizio del PrepareReport dell'ultimo ExportPdf
+  ProfiloOraPrepare: Double;
+
 implementation
 
 { TzReportBatchRunner }
@@ -176,6 +186,8 @@ begin
 end;
 
 function TzReportBatchRunner.ExportPdf(const FileName: string): Boolean;
+var
+  OraInizio: Double;
 begin
   result := False;
 
@@ -187,14 +199,22 @@ begin
 
   ForceDirectories(TPath.GetDirectoryName(FileName));
 
+  // le misure dei tempi sono a zero se il registro e' spento (ProfiloOraMs non legge l'orologio)
+  OraInizio := ProfiloOraMs;
+  ProfiloOraPrepare := OraInizio;
   if not FEngine.Report.PrepareReport(True) then
     exit;
+  ProfiloPrepareMs := ProfiloOraMs - OraInizio;
 
   // PDF accessibile (PDF/UA-1): esportazione in memoria, correzione, una sola scrittura
+  OraInizio := ProfiloOraMs;
   result := TzFastReportEngine.EsportaPdfAccessibile(FEngine.Report, FEngine.PDFExport, ChangeFileExt(FileName, '.pdf'));
+  ProfiloScritturaMs := ProfiloOraMs - OraInizio;
   FEngine.PDFExport.FileName := '';
 
+  OraInizio := ProfiloOraMs;
   FEngine.FreePreviewMemory;
+  ProfiloLiberaMs := ProfiloOraMs - OraInizio;
 end;
 
 procedure TzReportBatchRunner.Done;

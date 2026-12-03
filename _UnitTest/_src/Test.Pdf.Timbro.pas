@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-13
+// Ultima modifica: 2026-12-01
 // ---------------------------------------------------------------------------
 unit Test.Pdf.Timbro;
 
@@ -27,6 +27,7 @@ uses
   System.Generics.Collections,
   DUnitX.TestFramework,
   Pdf.Oggetti,
+  Pdf.FontIncorporato,
   Pdf.Timbro;
 
 type
@@ -95,6 +96,26 @@ type
     procedure ErroreNessunByteScritto;
     [Test]
     procedure LetturaConDevExpress;
+  end;
+
+  // Timbro con Arial incorporato in sottoinsieme (Pdf.FontIncorporato)
+  [TestFixture]
+  TTestPdfFontIncorporato = class
+  private
+    function CodiciProva: TBytes;
+  public
+    [Test]
+    procedure SottoinsiemeValido;
+    [Test]
+    procedure LarghezzeComeHelvetica;
+    [Test]
+    procedure GlifoComposto;
+    [Test]
+    procedure SottoinsiemeDeterministico;
+    [Test]
+    procedure TimbroConFontIncorporato;
+    [Test]
+    procedure LetturaConDevExpressDelTimbroConFontIncorporato;
   end;
 
   [TestFixture]
@@ -296,6 +317,8 @@ function TTestPdfTimbro.OpzioniProva: TPdfTimbroOpzioni;
 begin
   Result := TPdfTimbroOpzioni.Predefinite;
   Result.Righe := ['PROTOCOLLO N. 1234/2026', 'del 13/11/2026 ore 10:15', 'Comune di Prova'];
+  // queste prove riguardano il timbro in Helvetica standard; quello con Arial incorporato ha la sua fixture
+  Result.FontIncorporato := False;
 end;
 
 procedure TTestPdfTimbro.VerificaErrore(const Origine: TBytes; const Frammento: string);
@@ -866,6 +889,139 @@ begin
     Assert.IsTrue(Documento.PageCount = 1, 'DevExpress non vede la pagina timbrata');
     Testo := Documento.PageInfo[0].Text;
     Assert.IsTrue(Testo.Contains('PROTOCOLLO N. 1234/2026'), 'DevExpress non legge il timbro: ' + Testo);
+    Assert.IsTrue(Testo.Contains('Originale (1)'), 'DevExpress non legge piu'' il contenuto originale: ' + Testo);
+  finally
+    Documento.Free;
+    Flusso.Free;
+  end;
+end;
+
+// TTestPdfFontIncorporato
+
+function TTestPdfFontIncorporato.CodiciProva: TBytes;
+begin
+  // testo del timbro: lettere, cifre, spazio, barra, punto, due punti, una lettera accentata (glifo composto) e l'euro
+  Result := CodificaWinAnsi('Prot. n. 1234/2026 del 01/12/2026 AOO: c_i690 ' + #$00E0#$00E8 + #$20AC);
+end;
+
+procedure TTestPdfFontIncorporato.SottoinsiemeValido;
+var
+  Sottoinsieme: TPdfSottoinsiemeFont;
+  Somma: Cardinal;
+  Indice: Integer;
+begin
+  Sottoinsieme := SottoinsiemeArial(CodiciProva);
+  Assert.IsTrue(Length(Sottoinsieme.Programma) > 200, 'Il programma del font e'' troppo corto');
+  Assert.IsTrue(Length(Sottoinsieme.Programma) < 20000, 'Il sottoinsieme non e'' un sottoinsieme: ' + IntToStr(Length(Sottoinsieme.Programma)) + ' byte');
+  Assert.AreEqual(Byte(0), Sottoinsieme.Programma[0]);
+  Assert.AreEqual(Byte(1), Sottoinsieme.Programma[1]);
+  Assert.AreEqual(Byte(0), Sottoinsieme.Programma[2]);
+  Assert.AreEqual(Byte(0), Sottoinsieme.Programma[3]);
+  Assert.AreEqual(7, Integer((Sottoinsieme.Programma[4] shl 8) or Sottoinsieme.Programma[5]), 'Numero di tabelle');
+  // la somma di tutto il file (a parole di 4 byte) vale B1B0AFBA grazie a checkSumAdjustment
+  Somma := 0;
+  Indice := 0;
+  while Indice + 3 < Length(Sottoinsieme.Programma) do
+  begin
+    Somma := Somma + (Cardinal(Sottoinsieme.Programma[Indice]) shl 24) + (Cardinal(Sottoinsieme.Programma[Indice + 1]) shl 16) +
+      (Cardinal(Sottoinsieme.Programma[Indice + 2]) shl 8) + Sottoinsieme.Programma[Indice + 3];
+    Inc(Indice, 4);
+  end;
+  Assert.AreEqual(Cardinal($B1B0AFBA), Somma, 'Somma di controllo del font');
+  Assert.AreEqual(0, Length(Sottoinsieme.Programma) mod 4, 'Il file non e'' allineato a 4 byte');
+  Assert.IsTrue(Sottoinsieme.NomeBase.EndsWith('+ArialMT'), 'Nome base: ' + Sottoinsieme.NomeBase);
+  Assert.AreEqual(6 + Length('+ArialMT'), Length(Sottoinsieme.NomeBase));
+  Assert.AreEqual(32, Sottoinsieme.PrimoCodice);
+  Assert.AreEqual(Integer($E8), Sottoinsieme.UltimoCodice);
+  Assert.AreEqual(Integer($20AC), Sottoinsieme.Unicode[128], 'ToUnicode dell''euro');
+  Assert.AreEqual(Integer($00E0), Sottoinsieme.Unicode[$E0], 'ToUnicode di a accentata');
+  Assert.IsTrue(MappaToUnicode(Sottoinsieme).Contains('<80> <20AC>'), 'La mappa ToUnicode non contiene l''euro');
+end;
+
+procedure TTestPdfFontIncorporato.LarghezzeComeHelvetica;
+var
+  Sottoinsieme: TPdfSottoinsiemeFont;
+  Codice: Byte;
+begin
+  // Arial ha le metriche di Helvetica: la larghezza del riquadro calcolata con la tabella di Helvetica resta valida
+  Sottoinsieme := SottoinsiemeArial(CodiciProva);
+  for Codice in CodiciProva do
+    // fuori dai codici 127-159, dove il carattere Char(Codice) non e' quello di WinAnsi
+    if (Codice >= 32) and ((Codice < 127) or (Codice > 159)) then
+      Assert.AreEqual(Integer(Round(LarghezzaTestoHelvetica(Char(Codice), 1000))), Sottoinsieme.Larghezze[Codice - Sottoinsieme.PrimoCodice],
+        'Larghezza del codice ' + IntToStr(Codice));
+end;
+
+procedure TTestPdfFontIncorporato.GlifoComposto;
+var
+  Piccolo: TPdfSottoinsiemeFont;
+  Solo: TPdfSottoinsiemeFont;
+begin
+  // la a accentata e' un glifo composto: il sottoinsieme porta con se' i glifi da cui dipende e resta valido
+  Solo := SottoinsiemeArial(CodificaWinAnsi('a'));
+  Piccolo := SottoinsiemeArial(CodificaWinAnsi('a' + #$00E0));
+  Assert.IsTrue(Length(Piccolo.Programma) > Length(Solo.Programma), 'Il glifo accentato non e'' nel sottoinsieme');
+  Assert.AreEqual(Integer($E0), Piccolo.UltimoCodice);
+end;
+
+procedure TTestPdfFontIncorporato.SottoinsiemeDeterministico;
+begin
+  Assert.IsTrue(StessiByte(SottoinsiemeArial(CodiciProva).Programma, SottoinsiemeArial(CodiciProva).Programma), 'Il sottoinsieme non e'' deterministico');
+end;
+
+procedure TTestPdfFontIncorporato.TimbroConFontIncorporato;
+var
+  Originale: TBytes;
+  Uscita: TBytes;
+  Opzioni: TPdfTimbroOpzioni;
+  Documento: TPdfDocumento;
+  Risorse: TPdfValore;
+  Font: TPdfValore;
+  Descrittore: TPdfValore;
+begin
+  Originale := PdfPaginaSemplice;
+  Opzioni := TPdfTimbroOpzioni.Predefinite;
+  Opzioni.Righe := ['Prot. n. 1234/2026 del 01/12/2026', 'c_i690_SSG'];
+  Assert.IsTrue(Opzioni.FontIncorporato, 'Il font incorporato deve essere il comportamento predefinito');
+  Uscita := TimbraPdfInMemoria(Originale, Opzioni);
+  Assert.IsTrue(IniziaCon(Uscita, Originale), 'L''uscita non comincia con i byte dell''originale');
+  Assert.IsTrue(StessiByte(Uscita, TimbraPdfInMemoria(Originale, Opzioni)), 'Due esecuzioni danno byte diversi');
+
+  Documento := TPdfDocumento.Create(Uscita, True);
+  try
+    Risorse := Documento.Risolvi(DizionarioPrimaPagina(Documento).Valore('Resources'));
+    Font := Documento.Risolvi(Documento.Risolvi(Risorse.Valore('Font')).Valore('ZTimbroF1'));
+    Assert.IsNotNull(Font, 'Il font del timbro non e'' nelle risorse');
+    Assert.IsTrue(Font.Valore('Subtype').EIlNome('TrueType'), 'Il font del timbro non e'' TrueType');
+    Assert.IsNull(Font.Valore('Encoding'), 'Un font simbolico non porta /Encoding');
+    Assert.IsNotNull(Font.Valore('ToUnicode'), 'Manca la mappa ToUnicode');
+    Assert.IsTrue(TRegEx.IsMatch(string(Font.Valore('BaseFont').Testo), '^[A-Z]{6}\+ArialMT$'), 'Nome del font: ' + string(Font.Valore('BaseFont').Testo));
+    Descrittore := Documento.Risolvi(Font.Valore('FontDescriptor'));
+    Assert.IsNotNull(Descrittore, 'Manca il descrittore del font');
+    Assert.AreEqual(4, Descrittore.Valore('Flags').ComeIntero, 'Il font deve essere simbolico');
+    Assert.IsNotNull(Descrittore.Valore('FontFile2'), 'Il font non e'' incorporato (manca /FontFile2)');
+    Assert.IsNotNull(Documento.Risolvi(Descrittore.Valore('FontFile2')), 'Il programma del font non si legge');
+  finally
+    Documento.Free;
+  end;
+end;
+
+procedure TTestPdfFontIncorporato.LetturaConDevExpressDelTimbroConFontIncorporato;
+var
+  Opzioni: TPdfTimbroOpzioni;
+  Flusso: TBytesStream;
+  Documento: TdxPDFDocument;
+  Testo: string;
+begin
+  Opzioni := TPdfTimbroOpzioni.Predefinite;
+  Opzioni.Righe := ['Prot. n. 1234/2026 del 01/12/2026'];
+  Flusso := TBytesStream.Create(TimbraPdfInMemoria(PdfPaginaSemplice, Opzioni));
+  Documento := TdxPDFDocument.Create;
+  try
+    Documento.LoadFromStream(Flusso);
+    Assert.IsTrue(Documento.PageCount = 1, 'DevExpress non vede la pagina timbrata');
+    Testo := Documento.PageInfo[0].Text;
+    Assert.IsTrue(Testo.Contains('Prot. n. 1234/2026 del 01/12/2026'), 'DevExpress non legge il timbro con il font incorporato: ' + Testo);
     Assert.IsTrue(Testo.Contains('Originale (1)'), 'DevExpress non legge piu'' il contenuto originale: ' + Testo);
   finally
     Documento.Free;

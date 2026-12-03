@@ -52,6 +52,8 @@ uses
   Test.zExceptions.Fib in 'Test.zExceptions.Fib.pas',
   // memoria dell'esito con scadenza di FirmaElettronicaAmmessa (Mantis #254, voce R-132)
   Test.zMemoriaConScadenza in 'Test.zMemoriaConScadenza.pas',
+  // icona dell'amministratore nella barra di stato (checklist sicurezza, 2026-12-02)
+  Test.zEtichettaAmministratore in 'Test.zEtichettaAmministratore.pas',
   // file .login non scrivibile: l'accesso non deve fallire (Mantis #286)
   Test.zSystem.FileLogin in 'Test.zSystem.FileLogin.pas',
   // controlli sulla definizione dei lookup di TzSystemVerifier (Mantis #320)
@@ -92,6 +94,8 @@ uses
   Test.zDocumentale.Firma.Scadenza in 'Test.zDocumentale.Firma.Scadenza.pas',
   // PEC del protocollo: InviaPec e VerificaInvio della classe base e record di esito (ZDOC-MOT-014)
   Test.zDocumentale.Protocollo.Pec in 'Test.zDocumentale.Protocollo.Pec.pas',
+  // protocollo simulato per il banco di collaudo: numeri casuali, allegati, niente posta
+  Test.zDocumentale.Protocollo.Simulato in 'Test.zDocumentale.Protocollo.Simulato.pas',
   // nomi doppi nel dizionario LZ: indice per nome, ValidateName, Patcher, verificatore
   Test.zCollection.NomiDoppi in 'Test.zCollection.NomiDoppi.pas',
   // timbro di protocollo sul PDF (ZOFF-TIM), lettura rigorosa e scrittore incrementale di Pdf.Oggetti
@@ -101,6 +105,9 @@ uses
   Test.Pdf.Controllo in 'Test.Pdf.Controllo.pas',
   // scelta della modalità TLS dell'invio SMTP (STARTTLS sulla 587)
   Test.zNet.Tls.Smtp in 'Test.zNet.Tls.Smtp.pas',
+  // registro su disco delle chiamate verso servizi esterni (REST e SOAP), comune a WT e Gesty
+  Test.Registro.Chiamate in 'Test.Registro.Chiamate.pas',
+  Test.Registro.Chiamate.Soap in 'Test.Registro.Chiamate.Soap.pas',
   // riconoscimento delle ricevute PEC (accettazione, consegna, mancata consegna) sulle .eml, senza IMAP
   Test.zDocumentale.Messaggi.Ricevute in 'Test.zDocumentale.Messaggi.Ricevute.pas',
   // modalità non interattiva di zMsg (console WTServizio): niente finestre modali
