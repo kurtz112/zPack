@@ -188,6 +188,7 @@
         <DCCReference Include="Test.zMemoDialog.pas"/>
         <DCCReference Include="Test.zDbPivot.pas"/>
         <DCCReference Include="Test.zToolActions.pas"/>
+        <DCCReference Include="Test.zFocusedAction.pas"/>
         <DCCReference Include="Test.zNavBarTools.pas"/>
         <DCCReference Include="Test.zFormBuilder.pas"/>
         <DCCReference Include="Test.PageControlController.pas"/>

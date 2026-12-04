@@ -82,6 +82,8 @@ uses
   Test.zMemoDialog in 'Test.zMemoDialog.pas',
   Test.zDbPivot in 'Test.zDbPivot.pas',
   Test.zToolActions in 'Test.zToolActions.pas',
+  // Mantis #381 - 2026-12-03: scorciatoie dei frame e barre DevExpress
+  Test.zFocusedAction in 'Test.zFocusedAction.pas',
   Test.zNavBarTools in 'Test.zNavBarTools.pas',
   Test.zFormBuilder in 'Test.zFormBuilder.pas',
   Test.PageControlController in 'Test.PageControlController.pas',
@@ -101,6 +103,8 @@ uses
   // timbro di protocollo sul PDF (ZOFF-TIM), lettura rigorosa e scrittore incrementale di Pdf.Oggetti
   Test.Pdf.Timbro in 'Test.Pdf.Timbro.pas',
   Test.Pdf.TimbroPagine in 'Test.Pdf.TimbroPagine.pas',
+  // rich text di FastReport senza finestra (worker paralleli di WTServizio): confronto con l'originale
+  Test.zOffice.FastReport.TestoRicco in 'Test.zOffice.FastReport.TestoRicco.pas',
   // controllo di livello 1 dei PDF prodotti (ZOFF-CTL): apertura, pagine, impronta, testo, firma
   Test.Pdf.Controllo in 'Test.Pdf.Controllo.pas',
   // scelta della modalità TLS dell'invio SMTP (STARTTLS sulla 587)

@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-11-26
+// Ultima modifica: 2026-12-03
 // ---------------------------------------------------------------------------
 unit zDbScheduler;
 
@@ -521,6 +521,9 @@ constructor TzDbScheduler.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // Mantis #381 - 2026-12-03: con il fuoco in un altro frame i pulsanti della
+  // barra non rispondono alle scorciatoie (zFocusedAction, CollegaBarraAlFuoco)
+  CollegaBarraAlFuoco(dxBarManager, Self);
   TimerRefresh.Enabled := False;
   DisableDelayedRefresh := False;
   DisabilitaCalendario := False;

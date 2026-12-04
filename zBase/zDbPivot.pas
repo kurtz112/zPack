@@ -551,6 +551,9 @@ constructor TzDbPivot.Create(aOwner: TComponent);
 begin
   inherited;
   dx.AgganciaImmagini(Self);
+  // Mantis #381 - 2026-12-03: con il fuoco in un altro frame i pulsanti della
+  // barra non rispondono alle scorciatoie (zFocusedAction, CollegaBarraAlFuoco)
+  CollegaBarraAlFuoco(dxBarManager, Self);
   FrameDescription := nil;
   FIsDestroying := False;
   FSaveZipQueued := False;

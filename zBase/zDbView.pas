@@ -873,6 +873,9 @@ begin
   siDbView.EnterMethod(Self, 'Create');
   inherited;
   dx.AgganciaImmagini(Self);
+  // Mantis #381 - 2026-12-03: con il fuoco in un altro frame i pulsanti della
+  // barra non rispondono alle scorciatoie (zFocusedAction, CollegaBarraAlFuoco)
+  CollegaBarraAlFuoco(dxBarManager, Self);
 
   for cmd := Low(TzDbViewCommand) to High(TzDbViewCommand) do
   begin

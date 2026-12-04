@@ -2,7 +2,7 @@
 // Copyright (c) 2026 Luca Zebro - Tutti i diritti riservati.
 // Uso, copia e distribuzione non autorizzati sono vietati.
 //
-// Ultima modifica: 2026-10-01
+// Ultima modifica: 2026-12-03
 // ---------------------------------------------------------------------------
 unit zFocusedAction;
 
@@ -23,6 +23,18 @@ unit zFocusedAction;
 // TzFocusedAction, che il frame dichiara per nome nel .pas e nel .dfm. Nessuna
 // ridefinizione di TAction: TzFocusedAction discende da Vcl.ActnList.TAction,
 // quindi resta assegnabile a qualunque TAction delle unit che usano il frame.
+//
+// Mantis #381 - 2026-12-03: la stessa scorciatoia arriva anche per un'altra
+// strada, prima della form. Un TdxBarButton collegato a un'azione ne prende la
+// ShortCut, e l'aggancio di tastiera di DevExpress
+// (TdxBarKeyboardHookController.HandleShortCut) la cerca nei pulsanti di tutti
+// i TdxBarManager attivi, non solo in quello del frame col fuoco: il primo
+// pulsante abilitato viene premuto (TdxBarItem.IsShortCut -> Click), e
+// HandleShortCut dell'azione non viene mai chiamato. Con il fuoco negli
+// allegati di un incarico (vista senza Elimina) F9 ha cancellato la risorsa
+// della vista principale. CollegaBarraAlFuoco chiude questa strada: il
+// TdxBarManager di un frame ignora i tasti quando il fuoco sta in un altro
+// frame, e la scorciatoia arriva alla form, dove decide TzFocusedAction.
 
 interface
 
@@ -30,7 +42,9 @@ uses
   System.Classes,
   System.SysUtils,
   System.Actions,
-  Vcl.ActnList;
+  Vcl.Controls,
+  Vcl.ActnList,
+  dxBar;
 
 type
   // Segna un frame che tiene per se' le scorciatoie delle proprie azioni
@@ -57,28 +71,75 @@ type
     function HandleShortCut: Boolean; override;
   end;
 
+// Il frame IzShortCutConsumer piu' interno che contiene Controllo (Controllo
+// compreso), nil se Controllo e' nil o non sta dentro nessuno di loro.
+function FrameConsumatore(Controllo: TWinControl): TWinControl;
+
+// Vero se, con il fuoco su Controllo, le scorciatoie di Frame spettano a un
+// altro frame: Controllo sta dentro un frame IzShortCutConsumer diverso da
+// Frame. Falso con il fuoco dentro Frame o fuori da ogni frame
+// IzShortCutConsumer (li' vale lo smistamento normale della VCL).
+function ScorciatoiaDiUnAltroFrame(Frame: TComponent; Controllo: TWinControl): Boolean; overload;
+
+// Come sopra, con il controllo che ha il fuoco (Screen.ActiveControl).
+function ScorciatoiaDiUnAltroFrame(Frame: TComponent): Boolean; overload;
+
+// Collega l'evento OnHandleKey di BarManager, il TdxBarManager del frame
+// Frame: quando il fuoco sta in un altro frame IzShortCutConsumer, il
+// gestore chiama IgnoreKeyStroke e i pulsanti di BarManager non rispondono
+// alle scorciatoie. Un OnHandleKey gia' assegnato resta e viene chiamato per
+// primo. Da chiamare nel costruttore del frame, dopo il caricamento del .dfm.
+procedure CollegaBarraAlFuoco(BarManager: TdxBarManager; Frame: TComponent);
+
 implementation
 
 uses
-  Vcl.Controls,
   Vcl.Forms;
 
-// Il frame IzShortCutConsumer piu' interno che contiene il controllo con il
-// fuoco, nil se il fuoco non e' dentro nessuno di loro.
-function FrameDelFuoco: TWinControl;
-var
-  Controllo: TWinControl;
+type
+  // Tiene il gestore di OnHandleKey del TdxBarManager di un frame. Ha per
+  // Owner il TdxBarManager, quindi vive e muore con lui.
+  TzBarraAlFuoco = class(TComponent)
+  private
+    FFrame: TComponent;
+    FPrecedente: TdxBarHandleKeyEvent;
+    procedure GestisciTasto(Sender: TObject; AKey: Word; AShift: TShiftState; var AHandled: Boolean);
+  protected
+    procedure Notification(AComponent: TComponent; Operation: TOperation); override;
+  end;
+
+function FrameConsumatore(Controllo: TWinControl): TWinControl;
 begin
   Result := nil;
-  if Screen = nil then
-    Exit;
-  Controllo := Screen.ActiveControl;
   while Controllo <> nil do
   begin
     if Supports(Controllo, IzShortCutConsumer) then
       Exit(Controllo);
     Controllo := Controllo.Parent;
   end;
+end;
+
+// Il frame IzShortCutConsumer piu' interno che contiene il controllo con il
+// fuoco, nil se il fuoco non e' dentro nessuno di loro.
+function FrameDelFuoco: TWinControl;
+begin
+  Result := nil;
+  if Screen = nil then
+    Exit;
+  Result := FrameConsumatore(Screen.ActiveControl);
+end;
+
+function ScorciatoiaDiUnAltroFrame(Frame: TComponent; Controllo: TWinControl): Boolean;
+var
+  Consumatore: TWinControl;
+begin
+  Consumatore := FrameConsumatore(Controllo);
+  Result := (Consumatore <> nil) and (Consumatore <> Frame);
+end;
+
+function ScorciatoiaDiUnAltroFrame(Frame: TComponent): Boolean;
+begin
+  Result := (Screen <> nil) and ScorciatoiaDiUnAltroFrame(Frame, Screen.ActiveControl);
 end;
 
 // Vero se Scorciatoia e' la ShortCut o una SecondaryShortCuts di Azione.
@@ -111,6 +172,44 @@ begin
         if HaScorciatoia(TCustomAction(Altra), Azione.SecondaryShortCuts.ShortCuts[Secondaria]) then
           Exit(True);
   end;
+end;
+
+procedure CollegaBarraAlFuoco(BarManager: TdxBarManager; Frame: TComponent);
+var
+  Gestore: TzBarraAlFuoco;
+begin
+  if (BarManager = nil) or (Frame = nil) then
+    Exit;
+  Gestore := TzBarraAlFuoco.Create(BarManager);
+  Gestore.FFrame := Frame;
+  Frame.FreeNotification(Gestore);
+  Gestore.FPrecedente := BarManager.OnHandleKey;
+  BarManager.OnHandleKey := Gestore.GestisciTasto;
+end;
+
+{ TzBarraAlFuoco }
+
+procedure TzBarraAlFuoco.GestisciTasto(Sender: TObject; AKey: Word; AShift: TShiftState; var AHandled: Boolean);
+begin
+  if Assigned(FPrecedente) then
+    FPrecedente(Sender, AKey, AShift, AHandled);
+  if AHandled then
+    Exit;
+
+  // Mantis #381 - 2026-12-03: con il fuoco in un altro frame i pulsanti di
+  // questa barra non devono rispondere alle scorciatoie: il tasto prosegue
+  // verso la form, dove TzFocusedAction lo da' al frame col fuoco.
+  // DoHandleKey azzera FIgnoreKeyStroke prima di chiamare l'evento, a ogni
+  // tasto e per ogni TdxBarManager visitato.
+  if (FFrame <> nil) and ScorciatoiaDiUnAltroFrame(FFrame) then
+    (Sender as TdxBarManager).IgnoreKeyStroke;
+end;
+
+procedure TzBarraAlFuoco.Notification(AComponent: TComponent; Operation: TOperation);
+begin
+  inherited;
+  if (Operation = opRemove) and (AComponent = FFrame) then
+    FFrame := nil;
 end;
 
 { TzFocusedAction }
